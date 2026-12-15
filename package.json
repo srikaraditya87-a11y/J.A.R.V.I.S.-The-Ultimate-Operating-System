@@ -1,0 +1,23 @@
+{
+  "name": "jarvis-ultimate-operating-system",
+  "version": "0.99.0",
+  "private": true,
+  "description": "J.A.R.V.I.S. — The Ultimate Operating System (v3.0) polyglot monorepo",
+  "packageManager": "pnpm@9.15.0",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "clean": "turbo run clean"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  }
+}

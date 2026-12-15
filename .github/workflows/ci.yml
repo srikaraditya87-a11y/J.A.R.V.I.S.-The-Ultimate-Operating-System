@@ -1,0 +1,75 @@
+name: J.A.R.V.I.S. CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  python-quality:
+    name: Python Quality (uv + ruff + pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "latest"
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Run ruff check when Python sources exist
+        run: |
+          if find packages services tests -type f -name '*.py' | grep -q .; then
+            uvx ruff check packages services tests
+          else
+            echo "No Python source files present yet (Phase 0 bedrock); skipping ruff check."
+          fi
+
+      - name: Run pytest when test files exist
+        run: |
+          if find tests -type f -name 'test_*.py' -o -name '*_test.py' | grep -q .; then
+            uv run pytest
+          else
+            echo "No Python test files present yet (Phase 0 bedrock); skipping pytest."
+          fi
+
+  honest-loc-meter:
+    name: Honest LOC Meter (cloc)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install cloc
+        run: sudo apt-get update && sudo apt-get install -y cloc
+
+      - name: Measure authentic source LOC
+        run: |
+          echo "=== J.A.R.V.I.S. Honest Source LOC Report ==="
+          cloc \
+            --exclude-dir=node_modules,.venv,venv,target,dist,build,.turbo,.next,out,__pycache__,.git \
+            --not-match-f='(package-lock\.json|pnpm-lock\.yaml|uv\.lock|Cargo\.lock|poetry\.lock)$' \
+            packages services apps infra prompts docs tests

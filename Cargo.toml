@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = [
+    # Phase 6.00: Native Windows Desktop Host (Tauri v2, F9 hotkey, audio endpoints, local MediaPipe/ONNX)
+    # "apps/desktop-win/src-tauri",
+]
+
+[workspace.package]
+version = "0.99.0"
+edition = "2021"
+license = "PROPRIETARY"
+authors = ["J.A.R.V.I.S. OS Engineering"]
