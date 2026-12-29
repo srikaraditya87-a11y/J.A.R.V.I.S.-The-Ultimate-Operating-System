@@ -12,6 +12,7 @@ from jarvis_contracts import (
     CommandDefinition,
     LiveSubscription,
     ScheduledRoutineRule,
+    VisualEnvironment,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -24,15 +25,10 @@ class TestDrop03Configs(unittest.TestCase):
         self.assertGreaterEqual(len(clocks), 7)
 
         continents = {c["continent"] for c in clocks}
-        expected_continents = {
-            "Asia",
-            "Europe",
-            "North America",
-            "South America",
-            "Africa",
-            "Oceania",
-        }
-        self.assertEqual(continents, expected_continents)
+        self.assertEqual(
+            continents,
+            {"Asia", "Europe", "North America", "South America", "Africa", "Oceania"},
+        )
 
         home_clocks = [c for c in clocks if c.get("is_home_clock")]
         self.assertEqual(len(home_clocks), 1)
@@ -72,22 +68,19 @@ class TestDrop03Configs(unittest.TestCase):
             topic_keys.add(validated.topic_key)
 
         routines = [ScheduledRoutineRule(**r) for r in raw["default_routines"]]
-        routine_ids = {r.routine_id for r in routines}
         self.assertEqual(
-            routine_ids,
+            {r.routine_id for r in routines},
             {"routine_morning_briefing", "routine_night_mode", "routine_two_hour_break"},
         )
 
-    def test_mcu_macros_are_30_valid_non_suit_non_music_commands(self) -> None:
+    def test_voice_macros_are_30_valid_priority_commands(self) -> None:
         raw = yaml.safe_load(
-            (REPO_ROOT / "backend" / "commands" / "mcu_macros.yaml").read_text(encoding="utf-8")
+            (REPO_ROOT / "backend" / "commands" / "voice_macros.yaml").read_text(encoding="utf-8")
         )
         macros = raw["macros"]
         self.assertEqual(len(macros), 30)
 
         seen_ids: set[str] = set()
-        forbidden_terms = ("spotify", "iron man suit", "mark 85", "repulsor", "jarvis play music")
-
         for item in macros:
             cmd_id = item["command_id"]
             self.assertNotIn(cmd_id, seen_ids)
@@ -106,14 +99,44 @@ class TestDrop03Configs(unittest.TestCase):
                 intent_examples=tuple(item["triggers"]),
                 handler_ref=item["handler_ref"],
                 approval_category=approval,
-                is_mcu_macro=True,
+                is_priority_macro=True,
                 response_template=item["responses"]["mature"],
             )
-            self.assertTrue(cmd.is_mcu_macro)
+            self.assertTrue(cmd.is_priority_macro)
 
-            blob = f"{item['name']} {item['description']} {' '.join(item['triggers'])}".lower()
-            for term in forbidden_terms:
-                self.assertNotIn(term, blob)
+    def test_zero_franchise_or_music_references_across_repo(self) -> None:
+        """Enforces 100% original geometric identity and music-free v5.4 spec."""
+        self.assertIn(VisualEnvironment.ENGINEERING_WORKSHOP, list(VisualEnvironment))
+
+        forbidden_terms = (
+            "iron man",
+            "iron_man",
+            "stark",
+            "avengers",
+            "ultron",
+            "arc reactor",
+            "repulsor",
+            "mark 85",
+            "mcu",
+            "spotify",
+        )
+        scan_dirs = [
+            REPO_ROOT / "packages" / "contracts" / "jarvis_contracts",
+            REPO_ROOT / "packages" / "contracts-ts" / "src",
+            REPO_ROOT / "config",
+            REPO_ROOT / "backend" / "commands",
+            REPO_ROOT / "docs",
+        ]
+        for directory in scan_dirs:
+            for path in directory.rglob("*"):
+                if path.is_file() and path.suffix in {".py", ".ts", ".yaml", ".yml", ".md"}:
+                    text = path.read_text(encoding="utf-8").lower()
+                    for term in forbidden_terms:
+                        self.assertNotIn(
+                            term,
+                            text,
+                            f"Forbidden term '{term}' found in {path.relative_to(REPO_ROOT)}",
+                        )
 
     def test_required_governance_docs_exist(self) -> None:
         required = [

@@ -61,7 +61,7 @@ export type ConversationMode = "companion_talk_first" | "proactive" | "quiet";
 
 export type VisualEnvironment =
   | "home_arrival"
-  | "stark_workshop"
+  | "engineering_workshop"
   | "neural_core"
   | "global_intelligence"
   | "focus"
