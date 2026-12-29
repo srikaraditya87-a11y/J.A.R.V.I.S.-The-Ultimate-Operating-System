@@ -1,0 +1,136 @@
+# Project J.A.R.V.I.S. (v5.3) — Priority-1 MCU Macro Pack (IM1 -> AoU)
+# Note: Music controls are stripped per v5.2. Laptop navigation remains ON HOLD.
+
+macros:
+  - macro_id: mcu_daddys_home
+    phrase: "Daddy's home"
+    era: "IM1"
+    response_text: "Welcome home, sir. Systems are online and the Command Deck is ready for your inspection."
+    owner_agent_id: "01_orchestrator"
+    actions:
+      - "deck.set_environment:HOME_ARRIVAL"
+      - "diagnostics.quick_pulse"
+      - "briefing.show_summary"
+    required_approvals: []
+    feature_flag: null
+    cooldown_seconds: 60
+    enabled: true
+
+  - macro_id: mcu_stand_down
+    phrase: "Stand down"
+    era: "IM1"
+    response_text: "Standing down, sir. Speech halted; background tasks remain safely paused."
+    owner_agent_id: "01_orchestrator"
+    actions:
+      - "voice.halt_tts_immediate"
+      - "tasks.preserve_state"
+    required_approvals: []
+    feature_flag: null
+    cooldown_seconds: 0
+    enabled: true
+
+  - macro_id: mcu_run_diagnostics
+    phrase: "Run a diagnostics check"
+    era: "IM1"
+    response_text: "Initiating full systems diagnostics now, sir. Checking core services and telemetry."
+    owner_agent_id: "03_diagnostics"
+    actions:
+      - "diagnostics.check_core_services"
+      - "diagnostics.check_optional_services"
+      - "deck.set_environment:FOCUS"
+    required_approvals: []
+    feature_flag: null
+    cooldown_seconds: 10
+    enabled: true
+
+  - macro_id: mcu_throw_up_a_hud
+    phrase: "Throw up a little hot-rod red"
+    era: "IM1"
+    response_text: "Adjusting accent palette to your specification, sir. Ready when you are."
+    owner_agent_id: "15_interface_security"
+    actions:
+      - "deck.apply_accent_token:crimson_accent"
+    required_approvals: []
+    feature_flag: null
+    cooldown_seconds: 5
+    enabled: true
+
+  - macro_id: mcu_project_blueprint
+    phrase: "Pull up the blueprint"
+    era: "IM2"
+    response_text: "Opening the Workshop view, sir. Exploded inspection controls are standing by."
+    owner_agent_id: "18_engineering"
+    actions:
+      - "deck.set_environment:STARK_WORKSHOP"
+      - "cad.open_active_model"
+    required_approvals: []
+    feature_flag: null
+    cooldown_seconds: 5
+    enabled: true
+
+  - macro_id: mcu_reconstruct_scene
+    phrase: "Reconstruct the scene"
+    era: "IM3"
+    response_text: "Preparing visual reconstruction pipeline, sir. Please confirm camera permission before capture."
+    owner_agent_id: "17_computer_vision"
+    actions:
+      - "vision.request_camera_permission"
+      - "vision.run_reconstruction_pipeline"
+    required_approvals:
+      - "CAMERA_CAPTURE"
+    feature_flag: null
+    cooldown_seconds: 15
+    enabled: true
+
+  - macro_id: mcu_clean_slate_lockdown
+    phrase: "Clean Slate lockdown"
+    era: "IM3"
+    response_text: "Lockdown requires explicit confirmation, sir. Awaiting your approval before revoking active sessions."
+    owner_agent_id: "24_security_privacy"
+    actions:
+      - "security.prepare_lockdown"
+      - "audit.log_event:lockdown_requested"
+    required_approvals:
+      - "OS_SYSTEM_CHANGE"
+      - "CREDENTIAL_ACCESS"
+    feature_flag: null
+    cooldown_seconds: 30
+    enabled: true
+
+  - macro_id: mcu_global_briefing
+    phrase: "Give me the global situation"
+    era: "Avengers"
+    response_text: "Switching to Global Intelligence, sir. Pulling verified news, markets, weather, and live sports feeds."
+    owner_agent_id: "07_news"
+    actions:
+      - "deck.set_environment:GLOBAL_INTELLIGENCE"
+      - "feeds.refresh_all_active"
+    required_approvals: []
+    feature_flag: null
+    cooldown_seconds: 15
+    enabled: true
+
+  - macro_id: mcu_neural_matrix
+    phrase: "Show the neural matrix"
+    era: "AoU"
+    response_text: "Rendering the live agent and memory graph, sir. Active connections are highlighted."
+    owner_agent_id: "11_memory"
+    actions:
+      - "deck.set_environment:NEURAL_CORE"
+      - "memory.open_graph_inspector"
+    required_approvals: []
+    feature_flag: null
+    cooldown_seconds: 5
+    enabled: true
+
+  - macro_id: mcu_use_my_laptop
+    phrase: "Use my laptop"
+    era: "Reserved"
+    response_text: "Laptop navigation mode is currently on hold per v5.3 configuration, sir."
+    owner_agent_id: "02_system_control"
+    actions: []
+    required_approvals:
+      - "OS_SYSTEM_CHANGE"
+    feature_flag: "LAPTOP_NAVIGATION_MODE"
+    cooldown_seconds: 5
+    enabled: false
