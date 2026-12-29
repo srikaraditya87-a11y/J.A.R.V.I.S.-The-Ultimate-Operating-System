@@ -64,15 +64,15 @@ class TaskState(StrEnum):
 
 
 class ApprovalCategory(StrEnum):
-    FILE_DESTRUCTIVE = "file_destructive"
-    EXTERNAL_COMMS_SEND = "external_comms_send"
+    SEND_MESSAGE = "send_message"
+    PUBLISH_CONTENT = "publish_content"
+    DELETE_FILE = "delete_file"
+    OVERWRITE_FILE = "overwrite_file"
+    SECURITY_CHANGE = "security_change"
+    INSTALL_SOFTWARE = "install_software"
+    PRIVILEGED_OP = "privileged_op"
     FINANCIAL_ACTION = "financial_action"
-    OS_SYSTEM_CHANGE = "os_system_change"
-    BROWSER_FORM_SUBMIT = "browser_form_submit"
-    CREDENTIAL_ACCESS = "credential_access"
-    NETWORK_EXTERNAL_WRITE = "network_external_write"
-    CAMERA_CAPTURE = "camera_capture"
-    CLOUD_SANDBOX_TRANSFER = "cloud_sandbox_transfer"
+    SENSITIVE_ACCESS = "sensitive_access"
 
 
 class ConnectorStatus(StrEnum):

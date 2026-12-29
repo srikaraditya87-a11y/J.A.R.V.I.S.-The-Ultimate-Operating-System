@@ -82,7 +82,7 @@ class TestDrop02ExportsAndModels(unittest.TestCase):
 
     def test_security_contracts(self) -> None:
         req = jc.ApprovalRequest(
-            category=jc.ApprovalCategory.EXTERNAL_COMMS_SEND,
+            category=jc.ApprovalCategory.SEND_MESSAGE,
             requesting_agent=jc.AgentDomain.AGENT_06_COMMUNICATIONS,
             command_id="comms.send_email",
             summary="Send draft email",

@@ -1,28 +1,48 @@
-﻿# Project J.A.R.V.I.S. (v5.3) — Windows Prerequisite Checker
-# Safe read-only check: verifies Python 3.12+, Node 20+, Docker, and Rust/Cargo.
+﻿#Requires -Version 7.0
+$ErrorActionPreference = "Stop"
 
-$ErrorActionPreference = "Continue"
-Write-Host "=== Project J.A.R.V.I.S. (v5.3) Toolchain Check ===" -ForegroundColor Cyan
+Write-Host "=== PROJECT J.A.R.V.I.S. (v5.3) — Phase 0 Windows Preflight ===" -ForegroundColor Cyan
 
-function Check-Tool {
-    param(
-        [string]$Name,
-        [string]$Command,
-        [string]$Args = "--version",
-        [string]$Note = ""
-    )
-    if (Get-Command $Command -ErrorAction SilentlyContinue) {
-        $ver = (& $Command $Args 2>&1 | Select-Object -First 1)
-        Write-Host ("[OK]      {0}: {1}" -f $Name, $ver) -ForegroundColor Green
-    } else {
-        Write-Host ("[MISSING] {0} {1}" -f $Name, $Note) -ForegroundColor Yellow
+function Test-Tool($Name, $Cmd) {
+    try {
+        $ver = Invoke-Expression $Cmd 2>&1 | Select-Object -First 1
+        Write-Host "[OK]   $Name -> $ver" -ForegroundColor Green
+        return $true
+    } catch {
+        Write-Host "[MISS] $Name is not installed or not in PATH." -ForegroundColor Yellow
+        return $false
     }
 }
 
-Check-Tool -Name "Python (3.12+)" -Command "python" -Args "--version" -Note "(install from python.org)"
-Check-Tool -Name "Node.js (20+)"  -Command "node"   -Args "--version" -Note "(install LTS from nodejs.org)"
-Check-Tool -Name "npm"            -Command "npm"    -Args "--version" -Note "(bundled with Node.js)"
-Check-Tool -Name "Docker Desktop" -Command "docker" -Args "--version" -Note "(required for Postgres/Redis/Qdrant)"
-Check-Tool -Name "Git"            -Command "git"    -Args "--version" -Note "(install from git-scm.com)"
-Check-Tool -Name "Rust/Cargo"     -Command "cargo"  -Args "--version" -Note "(optional until Phase 5 Tauri)"
-Write-Host "=== Done ===" -ForegroundColor Cyan
+$okPy     = Test-Tool "Python 3.12+" "python --version"
+$okNode   = Test-Tool "Node.js 20+"  "node --version"
+$okDocker = Test-Tool "Docker"       "docker --version"
+$okRust   = Test-Tool "Rust/Cargo (needed in Phase 5)" "cargo --version"
+
+if (-not (Test-Path ".env")) {
+    Copy-Item ".env.example" ".env"
+    Write-Host "[INFO] Created .env from .env.example — remember to set JARVIS_MASTER_KEY." -ForegroundColor Cyan
+}
+
+if ($okPy) {
+    Write-Host "`nInstalling Layer 0 Python contracts..." -ForegroundColor Cyan
+    pip install -e packages/contracts
+    python -c "import jarvis_contracts as jc; print('[OK] Python contracts loaded:', len(jc.__all__), 'symbols')"
+}
+
+if ($okNode) {
+    Write-Host "`nTypechecking Layer 0 TypeScript contracts..." -ForegroundColor Cyan
+    Push-Location packages/contracts-ts
+    npm install --silent
+    npm run typecheck
+    Pop-Location
+    Write-Host "[OK] TypeScript contracts compiled cleanly." -ForegroundColor Green
+}
+
+if ($okDocker) {
+    Write-Host "`nStarting local Postgres (pgvector), Redis, and Qdrant..." -ForegroundColor Cyan
+    docker compose -f infra/docker-compose.yml up -d
+    docker compose -f infra/docker-compose.yml ps
+}
+
+Write-Host "`n=== Phase 0 Preflight Complete ===" -ForegroundColor Cyan

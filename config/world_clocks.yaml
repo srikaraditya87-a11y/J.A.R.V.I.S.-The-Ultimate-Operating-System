@@ -1,0 +1,89 @@
+# ==============================================================================
+# PROJECT J.A.R.V.I.S. (v5.3) — 6-CONTINENT WORLD CLOCKS & PRECISION TIME CONNECTOR
+# ==============================================================================
+
+time_sync_connector:
+  connector_id: "connector_ntp_iana_time"
+  provider_name: "NTP + IANA tzdata"
+  primary_ntp_servers:
+    - "time.google.com"
+    - "time.cloudflare.com"
+    - "pool.ntp.org"
+  secondary_http_verification:
+    provider: "worldtimeapi"
+    endpoint: "https://worldtimeapi.org/api/timezone/{iana_tz}"
+    enabled: true
+  sync_interval_seconds: 900
+  max_acceptable_drift_ms: 500
+  offline_behaviour: "use_local_monotonic_plus_iana_and_mark_delayed"
+
+clocks:
+  - id: "clock_hyderabad"
+    city: "Hyderabad"
+    country: "India"
+    continent: "Asia"
+    iana_timezone: "Asia/Kolkata"
+    is_home_clock: true
+    latitude: 17.3850
+    longitude: 78.4867
+    format_24h: true
+
+  - id: "clock_london"
+    city: "London"
+    country: "United Kingdom"
+    continent: "Europe"
+    iana_timezone: "Europe/London"
+    is_home_clock: false
+    latitude: 51.5072
+    longitude: -0.1276
+    format_24h: true
+
+  - id: "clock_new_york"
+    city: "New York"
+    country: "United States"
+    continent: "North America"
+    iana_timezone: "America/New_York"
+    is_home_clock: false
+    latitude: 40.7128
+    longitude: -74.0060
+    format_24h: true
+
+  - id: "clock_sao_paulo"
+    city: "São Paulo"
+    country: "Brazil"
+    continent: "South America"
+    iana_timezone: "America/Sao_Paulo"
+    is_home_clock: false
+    latitude: -23.5505
+    longitude: -46.6333
+    format_24h: true
+
+  - id: "clock_johannesburg"
+    city: "Johannesburg"
+    country: "South Africa"
+    continent: "Africa"
+    iana_timezone: "Africa/Johannesburg"
+    is_home_clock: false
+    latitude: -26.2041
+    longitude: 28.0473
+    format_24h: true
+
+  - id: "clock_tokyo"
+    city: "Tokyo"
+    country: "Japan"
+    continent: "Asia"
+    iana_timezone: "Asia/Tokyo"
+    is_home_clock: false
+    latitude: 35.6762
+    longitude: 139.6503
+    format_24h: true
+
+  - id: "clock_sydney"
+    city: "Sydney"
+    country: "Australia"
+    continent: "Oceania"
+    iana_timezone: "Australia/Sydney"
+    is_home_clock: false
+    latitude: -33.8688
+    longitude: 151.2093
+    format_24h: true

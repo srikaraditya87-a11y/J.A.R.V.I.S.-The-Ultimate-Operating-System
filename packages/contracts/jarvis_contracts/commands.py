@@ -19,11 +19,14 @@ class RetryPolicy(BaseModel):
 
 class CommandDefinition(BaseModel):
     command_id: str
-    name: str
     domain: AgentDomain
+    name: str
     description: str
-    utterance_patterns: list[str] = Field(default_factory=list)
-    required_approvals: list[ApprovalCategory] = Field(default_factory=list)
+    intent_examples: tuple[str, ...] = ()
+    handler_ref: str = ""
+    approval_category: ApprovalCategory | None = None
+    is_mcu_macro: bool = False
+    response_template: str = ""
     idempotent: bool = True
     retry_policy: RetryPolicy = Field(default_factory=RetryPolicy)
     feature_flag: FeatureFlag | None = None

@@ -1,0 +1,242 @@
+# ==============================================================================
+# PROJECT J.A.R.V.I.S. (v5.3) — UNIVERSAL LIVE SUBSCRIPTIONS & EXACT CONNECTORS
+# Every subscription maps 1:1 to jarvis_contracts.LiveSubscription.
+# If an API key is absent or offline, HUD displays UNAVAILABLE (never mock data).
+# ==============================================================================
+
+connectors:
+  connector_open_meteo:
+    display_name: "Open-Meteo Weather & Air Quality"
+    base_url: "https://api.open-meteo.com/v1"
+    air_quality_url: "https://air-quality-api.open-meteo.com/v1/air-quality"
+    auth_type: "none"
+    capabilities: ["read"]
+    initial_status: "planned"
+
+  connector_binance_spot:
+    display_name: "Binance Public Market Data"
+    base_url: "https://api.binance.com/api/v3"
+    ws_url: "wss://stream.binance.com:9443/ws"
+    auth_type: "none"
+    capabilities: ["read"]
+    initial_status: "planned"
+
+  connector_twelve_data:
+    display_name: "Twelve Data Global & Indian Markets"
+    base_url: "https://api.twelvedata.com"
+    auth_type: "api_key"
+    env_var: "TWELVE_DATA_API_KEY"
+    capabilities: ["read"]
+    initial_status: "planned"
+
+  connector_rss_feeds:
+    display_name: "Verified Official RSS & Atom Reader"
+    auth_type: "none"
+    capabilities: ["read"]
+    initial_status: "planned"
+
+  connector_football_data:
+    display_name: "Football-Data.org Official API v4"
+    base_url: "https://api.football-data.org/v4"
+    auth_type: "api_key"
+    env_var: "FOOTBALL_DATA_API_KEY"
+    capabilities: ["read"]
+    initial_status: "planned"
+
+  connector_cricapi:
+    display_name: "CricAPI Live Cricket Scores"
+    base_url: "https://api.cricapi.com/v1"
+    auth_type: "api_key"
+    env_var: "CRICAPI_KEY"
+    capabilities: ["read"]
+    initial_status: "planned"
+
+  connector_jolpica_f1:
+    display_name: "Jolpica Formula 1 Open API"
+    base_url: "https://api.jolpi.ca/ergast/f1"
+    auth_type: "none"
+    capabilities: ["read"]
+    initial_status: "planned"
+
+subscriptions:
+  # --- Weather & Hyper-Local ---
+  - topic_key: "weather:hyderabad_in"
+    category: "weather"
+    display_label: "Hyderabad Live Weather & AQI"
+    provider_name: "connector_open_meteo"
+    params:
+      latitude: 17.3850
+      longitude: 78.4867
+      current: "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m"
+      timezone: "Asia/Kolkata"
+    poll_interval_seconds: 300
+    notify_priority: "informational"
+    speak_proactively: true
+    pin_to_globe: true
+    latitude: 17.3850
+    longitude: 78.4867
+    enabled: true
+
+  # --- Universal Markets (Crypto + Indian & Global Indices) ---
+  - topic_key: "crypto:BTCUSDT"
+    category: "markets_universal"
+    display_label: "Bitcoin (BTC/USDT)"
+    provider_name: "connector_binance_spot"
+    params:
+      endpoint: "/ticker/24hr"
+      symbol: "BTCUSDT"
+    threshold_pct: 3.0
+    poll_interval_seconds: 30
+    notify_priority: "important"
+    speak_proactively: true
+    pin_to_globe: false
+    enabled: true
+
+  - topic_key: "index:NSE:NIFTY50"
+    category: "markets_universal"
+    display_label: "NIFTY 50 (NSE India)"
+    provider_name: "connector_twelve_data"
+    params:
+      endpoint: "/quote"
+      symbol: "NIFTY"
+      exchange: "NSE"
+    threshold_pct: 1.5
+    poll_interval_seconds: 60
+    notify_priority: "important"
+    speak_proactively: true
+    pin_to_globe: true
+    latitude: 19.0760
+    longitude: 72.8777
+    enabled: true
+
+  - topic_key: "index:US:SPX"
+    category: "markets_universal"
+    display_label: "S&P 500 (US)"
+    provider_name: "connector_twelve_data"
+    params:
+      endpoint: "/quote"
+      symbol: "SPX"
+    threshold_pct: 1.5
+    poll_interval_seconds: 60
+    notify_priority: "informational"
+    speak_proactively: true
+    pin_to_globe: true
+    latitude: 40.7128
+    longitude: -74.0060
+    enabled: true
+
+  # --- Global, Tech & India Breaking News ---
+  - topic_key: "news:bbc_world"
+    category: "news_global"
+    display_label: "BBC World Breaking News"
+    provider_name: "connector_rss_feeds"
+    params:
+      feed_url: "https://feeds.bbci.co.uk/news/world/rss.xml"
+    poll_interval_seconds: 120
+    notify_priority: "important"
+    speak_proactively: true
+    pin_to_globe: true
+    latitude: 51.5072
+    longitude: -0.1276
+    enabled: true
+
+  - topic_key: "news:bbc_tech"
+    category: "news_global"
+    display_label: "BBC Technology News"
+    provider_name: "connector_rss_feeds"
+    params:
+      feed_url: "https://feeds.bbci.co.uk/news/technology/rss.xml"
+    poll_interval_seconds: 300
+    notify_priority: "informational"
+    speak_proactively: true
+    pin_to_globe: false
+    enabled: true
+
+  - topic_key: "news:india_national"
+    category: "hyper_local"
+    display_label: "India National News (The Hindu)"
+    provider_name: "connector_rss_feeds"
+    params:
+      feed_url: "https://www.thehindu.com/news/national/feeder/default.rss"
+    poll_interval_seconds: 180
+    notify_priority: "important"
+    speak_proactively: true
+    pin_to_globe: true
+    latitude: 28.6139
+    longitude: 77.2090
+    enabled: true
+
+  # --- Universal Multi-Sport Starters ---
+  - topic_key: "sport:cricket:live"
+    category: "sports_universal"
+    display_label: "Live Cricket (India / ICC / IPL)"
+    provider_name: "connector_cricapi"
+    params:
+      endpoint: "/currentMatches"
+      watch_teams: ["India"]
+    poll_interval_seconds: 60
+    notify_priority: "important"
+    speak_proactively: true
+    pin_to_globe: false
+    enabled: true
+
+  - topic_key: "sport:football:live"
+    category: "sports_universal"
+    display_label: "Live Football (Premier League, Champions League & Internationals)"
+    provider_name: "connector_football_data"
+    params:
+      endpoint: "/matches"
+      status: "IN_PLAY"
+      competitions: ["PL", "CL", "WC", "EC"]
+      watch_teams: ["Portugal"]
+    poll_interval_seconds: 45
+    notify_priority: "important"
+    speak_proactively: true
+    pin_to_globe: false
+    enabled: true
+
+  - topic_key: "sport:f1:schedule"
+    category: "sports_universal"
+    display_label: "Formula 1 Current Season"
+    provider_name: "connector_jolpica_f1"
+    params:
+      endpoint: "/current/next.json"
+    poll_interval_seconds: 3600
+    notify_priority: "informational"
+    speak_proactively: false
+    pin_to_globe: true
+    enabled: true
+
+# --- Default Scheduled Proactive Routines (Section 29) ---
+default_routines:
+  - routine_id: "routine_morning_briefing"
+    name: "8:00 AM Automatic Morning Briefing"
+    trigger_type: "cron"
+    schedule_expr: "0 8 * * *"
+    timezone: "Asia/Kolkata"
+    actions:
+      - "orchestrator.compile_morning_briefing"
+      - "research.deliver_overnight_reports"
+      - "voice.speak_briefing"
+    enabled: true
+
+  - routine_id: "routine_night_mode"
+    name: "10:00 PM Auto Night Mode"
+    trigger_type: "cron"
+    schedule_expr: "0 22 * * *"
+    timezone: "Asia/Kolkata"
+    actions:
+      - "interface.switch_environment:night"
+      - "system.set_volume_pct:25"
+      - "voice.set_mode:proactive"
+    enabled: true
+
+  - routine_id: "routine_two_hour_break"
+    name: "2-Hour Continuous Work Break Guard"
+    trigger_type: "continuous_work_duration"
+    schedule_expr: "120m"
+    timezone: "Asia/Kolkata"
+    actions:
+      - "wellbeing.evaluate_tone_pulse"
+      - "voice.suggest_break"
+    enabled: true
