@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jarvis-contracts"
+version = "5.3.0"
+description = "Layer 0 shared Pydantic v2 contracts for PROJECT J.A.R.V.I.S. (v5.3)"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.6,<3.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["jarvis_contracts*"]
