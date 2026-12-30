@@ -7,6 +7,8 @@ interface BottomStatusStripProps {
   telemetry: DeckTelemetryFrame | null;
   accentHex: string;
   wsLatencyMs: number | null;
+  inputRef?: React.RefObject<HTMLInputElement | null>;
+  onOpenLayouts?: () => void;
   onSubmitCommand: (text: string) => void;
   onKeystrokeStimulus: () => void;
   onToggleLock: () => void;
@@ -17,6 +19,8 @@ export function BottomStatusStrip({
   telemetry,
   accentHex,
   wsLatencyMs,
+  inputRef,
+  onOpenLayouts,
   onSubmitCommand,
   onKeystrokeStimulus,
   onToggleLock,
@@ -57,6 +61,18 @@ export function BottomStatusStrip({
         >
           {locked ? "Locked" : "Auto-Reveal"}
         </button>
+        {onOpenLayouts && (
+          <>
+            <span className="text-white/15">|</span>
+            <button
+              type="button"
+              onClick={onOpenLayouts}
+              className="text-[10px] uppercase tracking-wider text-slate-200 hover:text-cyan-300"
+            >
+              Layouts
+            </button>
+          </>
+        )}
       </div>
 
       {/* Center Command Input Pill */}
@@ -65,6 +81,7 @@ export function BottomStatusStrip({
         className="flex flex-1 max-w-xl items-center gap-2 rounded-full border border-white/15 bg-[#050A14]/85 px-4 py-1.5 backdrop-blur-xl focus-within:border-cyan-400/60"
       >
         <input
+          ref={inputRef}
           type="text"
           value={input}
           onChange={(e) => {

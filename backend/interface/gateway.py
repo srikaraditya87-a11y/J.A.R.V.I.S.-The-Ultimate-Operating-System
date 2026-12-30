@@ -39,6 +39,7 @@ from backend.voice import (
     VoiceTTSRouter,
 )
 
+from .layouts import DeckLayoutManager, PanelGeometry
 from .models import (
     AgentMatrixRow,
     AgentMatrixStatus,
@@ -301,6 +302,7 @@ class CommandDeckGateway:
         self._tts = tts
 
         self.hub = DeckTelemetryHub(bus)
+        self.layouts = DeckLayoutManager(storage.settings)
         self.workspaces = WorkspaceDataService(
             storage=storage,
             security=security,
@@ -377,10 +379,14 @@ class CommandDeckGateway:
                 if snap is not None:
                     self._visual_state.active_layout_id = snap.layout_id
                     self._visual_state.manual_layout_locked = snap.manual_layout_locked
+                    self._visual_state.snap_to_grid = snap.snap_to_grid
                     self._visual_state.reduced_motion = snap.reduced_motion
                     self._visual_state.high_contrast = snap.high_contrast
             except Exception:
                 pass
+
+        active_panels = await self.layouts.load_active_panels()
+        self._visual_state.panels = [p.model_dump(mode="json") for p in active_panels]
 
         saved_a11y = await self._storage.settings.get_setting("accessibility.preferences")
         if isinstance(saved_a11y, dict):
@@ -770,25 +776,181 @@ class CommandDeckGateway:
                 )
 
             if cmd_type == DeckCommandType.SAVE_LAYOUT:
-                snap = DeckLayoutSnapshot(
+                raw_panels = payload.get("panels")
+                parsed_panels = (
+                    [PanelGeometry.model_validate(p) for p in raw_panels]
+                    if isinstance(raw_panels, list)
+                    else None
+                )
+                bundle = await self.layouts.save_layout(
                     name=str(payload.get("name", "Command Deck Layout")),
-                    version=int(payload.get("version", 1)),
                     environment=self._visual_state.environment,
                     active_workspace=self._visual_state.active_workspace,
+                    active_workspace_slug=self._visual_state.active_workspace_slug,
+                    deck_mode=self._visual_state.deck_mode.value,
+                    centerpiece=self._visual_state.centerpiece.value,
+                    accent_hex=self._visual_state.accent_hex,
                     manual_layout_locked=self._visual_state.manual_layout_locked,
+                    snap_to_grid=self._visual_state.snap_to_grid,
                     reduced_motion=self._visual_state.reduced_motion,
                     high_contrast=self._visual_state.high_contrast,
+                    panels=parsed_panels,
+                    version=int(payload["version"]) if "version" in payload else None,
                 )
-                await self._storage.settings.save_layout(snap)
-                await self._storage.settings.set_setting("deck.active_layout_id", str(snap.layout_id))
-                self._visual_state.active_layout_id = snap.layout_id
+                self._visual_state.active_layout_id = bundle.layout_id
+                self._visual_state.panels = [p.model_dump(mode="json") for p in bundle.panels]
                 await self.broadcast_telemetry_frame()
                 return DeckCommandResult(
                     command_id=command.command_id,
                     command_type=cmd_type,
                     succeeded=True,
-                    message=f"Saved layout '{snap.name}' ({snap.layout_id}).",
-                    data={"layout": snap.model_dump(mode="json")},
+                    message=f"Saved layout '{bundle.name}' v{bundle.version} ({bundle.layout_id}).",
+                    data={"layout": bundle.model_dump(mode="json")},
+                )
+
+            if cmd_type == DeckCommandType.LIST_LAYOUTS:
+                bundles = await self.layouts.list_layouts()
+                return DeckCommandResult(
+                    command_id=command.command_id,
+                    command_type=cmd_type,
+                    succeeded=True,
+                    message=f"Loaded {len(bundles)} saved layout(s).",
+                    data={
+                        "active_layout_id": (
+                            str(self._visual_state.active_layout_id)
+                            if self._visual_state.active_layout_id
+                            else None
+                        ),
+                        "layouts": [b.model_dump(mode="json") for b in bundles],
+                    },
+                )
+
+            if cmd_type == DeckCommandType.LOAD_LAYOUT:
+                if self._visual_state.manual_layout_locked and bool(payload.get("automatic_adaptation", False)):
+                    return DeckCommandResult(
+                        command_id=command.command_id,
+                        command_type=cmd_type,
+                        succeeded=False,
+                        message="Automatic layout load blocked: manual layout lock is enabled.",
+                        error="manual_layout_locked",
+                    )
+                bundle = await self.layouts.activate_layout(UUID(str(payload["layout_id"])))
+                self._visual_state.active_layout_id = bundle.layout_id
+                self._visual_state.environment = bundle.environment
+                self._visual_state.active_workspace = bundle.active_workspace
+                self._visual_state.active_workspace_slug = bundle.active_workspace_slug
+                self._visual_state.deck_mode = DeckMode(bundle.deck_mode)
+                self._visual_state.centerpiece = CenterpieceView(bundle.centerpiece)
+                self._visual_state.accent_hex = bundle.accent_hex
+                self._visual_state.manual_layout_locked = bundle.manual_layout_locked
+                self._visual_state.snap_to_grid = bundle.snap_to_grid
+                self._visual_state.reduced_motion = bundle.reduced_motion
+                self._visual_state.high_contrast = bundle.high_contrast
+                self._visual_state.panels = [p.model_dump(mode="json") for p in bundle.panels]
+                await self._persist_visual_state()
+                await self._storage.settings.set_setting(
+                    "deck.theme",
+                    {"background_hex": "#000000", "accent_hex": bundle.accent_hex},
+                )
+                await self._storage.settings.set_setting(
+                    "accessibility.preferences",
+                    {
+                        "reduced_motion": bundle.reduced_motion,
+                        "high_contrast": bundle.high_contrast,
+                        "keyboard_only": False,
+                        "text_scale": 1.0,
+                        "visual_alerts_for_audio": True,
+                    },
+                )
+                await self.broadcast_telemetry_frame()
+                return DeckCommandResult(
+                    command_id=command.command_id,
+                    command_type=cmd_type,
+                    succeeded=True,
+                    message=f"Activated layout '{bundle.name}' v{bundle.version}.",
+                    data={"layout": bundle.model_dump(mode="json")},
+                )
+
+            if cmd_type == DeckCommandType.DELETE_LAYOUT:
+                target_id = UUID(str(payload["layout_id"]))
+                deleted = await self.layouts.delete_layout(target_id)
+                if not deleted:
+                    return DeckCommandResult(
+                        command_id=command.command_id,
+                        command_type=cmd_type,
+                        succeeded=False,
+                        message=f"Layout '{target_id}' not found.",
+                        error="layout_not_found",
+                    )
+                if self._visual_state.active_layout_id == target_id:
+                    remaining = await self.layouts.list_layouts()
+                    self._visual_state.active_layout_id = (
+                        remaining[-1].layout_id if remaining else None
+                    )
+                await self.broadcast_telemetry_frame()
+                return DeckCommandResult(
+                    command_id=command.command_id,
+                    command_type=cmd_type,
+                    succeeded=True,
+                    message=f"Deleted layout '{target_id}'.",
+                    data={"deleted": True, "layout_id": str(target_id)},
+                )
+
+            if cmd_type == DeckCommandType.UPDATE_PANEL_LAYOUT:
+                if self._visual_state.manual_layout_locked and bool(payload.get("automatic_adaptation", False)):
+                    return DeckCommandResult(
+                        command_id=command.command_id,
+                        command_type=cmd_type,
+                        succeeded=False,
+                        message="Automatic panel move blocked: manual layout lock is enabled.",
+                        error="manual_layout_locked",
+                    )
+                updated_panels = await self.layouts.update_panel(
+                    panel_id=str(payload["panel_id"]),
+                    x=int(payload["x"]) if "x" in payload and payload["x"] is not None else None,
+                    y=int(payload["y"]) if "y" in payload and payload["y"] is not None else None,
+                    width=int(payload["width"]) if "width" in payload and payload["width"] is not None else None,
+                    height=int(payload["height"]) if "height" in payload and payload["height"] is not None else None,
+                    visible=bool(payload["visible"]) if "visible" in payload and payload["visible"] is not None else None,
+                    pinned=bool(payload["pinned"]) if "pinned" in payload and payload["pinned"] is not None else None,
+                    snap_to_grid=bool(payload.get("snap_to_grid", self._visual_state.snap_to_grid)),
+                )
+                self._visual_state.panels = [p.model_dump(mode="json") for p in updated_panels]
+                await self.broadcast_telemetry_frame()
+                return DeckCommandResult(
+                    command_id=command.command_id,
+                    command_type=cmd_type,
+                    succeeded=True,
+                    message=f"Updated panel '{payload['panel_id']}' (snap_to_grid={self._visual_state.snap_to_grid}).",
+                    data={"panels": self._visual_state.panels},
+                )
+
+            if cmd_type == DeckCommandType.RESET_PANEL_LAYOUT:
+                defaults = await self.layouts.reset_active_panels()
+                self._visual_state.panels = [p.model_dump(mode="json") for p in defaults]
+                await self.broadcast_telemetry_frame()
+                return DeckCommandResult(
+                    command_id=command.command_id,
+                    command_type=cmd_type,
+                    succeeded=True,
+                    message="Reset HUD panel geometry to 8px-aligned defaults.",
+                    data={"panels": self._visual_state.panels},
+                )
+
+            if cmd_type == DeckCommandType.TOGGLE_SNAP_TO_GRID:
+                snap_on = (
+                    bool(payload["snap_to_grid"])
+                    if "snap_to_grid" in payload
+                    else not self._visual_state.snap_to_grid
+                )
+                self._visual_state.snap_to_grid = snap_on
+                await self.broadcast_telemetry_frame()
+                return DeckCommandResult(
+                    command_id=command.command_id,
+                    command_type=cmd_type,
+                    succeeded=True,
+                    message=f"8px Snap-to-Grid {'enabled' if snap_on else 'disabled'}.",
+                    data={"snap_to_grid": snap_on},
                 )
 
             if cmd_type == DeckCommandType.TRIGGER_SILENCE:
@@ -957,7 +1119,7 @@ def attach_interface_routes(app: Any, gateway: CommandDeckGateway) -> None:
         CORSMiddleware,
         allow_origins=sorted(_ALLOWED_LOCAL_ORIGINS),
         allow_credentials=True,
-        allow_methods=["GET", "POST"],
+        allow_methods=["GET", "POST", "DELETE"],
         allow_headers=["Content-Type"],
     )
 
@@ -987,6 +1149,42 @@ def attach_interface_routes(app: Any, gateway: CommandDeckGateway) -> None:
         _check_local_host(request.client.host if request.client else None)
         cmd = DeckClientCommand.model_validate(body)
         res = await gateway.handle_command(cmd)
+        return res.model_dump(mode="json")
+
+    @app.get("/api/v1/deck/layouts")
+    async def deck_list_layouts(request: Request) -> dict[str, Any]:
+        _check_local_host(request.client.host if request.client else None)
+        res = await gateway.handle_command(
+            DeckClientCommand(command_type=DeckCommandType.LIST_LAYOUTS)
+        )
+        return res.model_dump(mode="json")
+
+    @app.post("/api/v1/deck/layouts")
+    async def deck_save_layout(request: Request, body: dict[str, Any]) -> dict[str, Any]:
+        _check_local_host(request.client.host if request.client else None)
+        res = await gateway.handle_command(
+            DeckClientCommand(command_type=DeckCommandType.SAVE_LAYOUT, payload=body)
+        )
+        return res.model_dump(mode="json")
+
+    @app.post("/api/v1/deck/layouts/{layout_id}/activate")
+    async def deck_activate_layout(layout_id: str, request: Request) -> dict[str, Any]:
+        _check_local_host(request.client.host if request.client else None)
+        res = await gateway.handle_command(
+            DeckClientCommand(
+                command_type=DeckCommandType.LOAD_LAYOUT, payload={"layout_id": layout_id}
+            )
+        )
+        return res.model_dump(mode="json")
+
+    @app.delete("/api/v1/deck/layouts/{layout_id}")
+    async def deck_delete_layout(layout_id: str, request: Request) -> dict[str, Any]:
+        _check_local_host(request.client.host if request.client else None)
+        res = await gateway.handle_command(
+            DeckClientCommand(
+                command_type=DeckCommandType.DELETE_LAYOUT, payload={"layout_id": layout_id}
+            )
+        )
         return res.model_dump(mode="json")
 
     @app.get("/api/v1/deck/workspace/{slug}")

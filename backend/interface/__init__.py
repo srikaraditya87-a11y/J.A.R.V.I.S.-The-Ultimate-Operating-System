@@ -14,6 +14,14 @@ from .gateway import (
     default_honest_feed_widgets,
     register_interface_gateway_service,
 )
+from .layouts import (
+    SNAP_GRID_PX,
+    DeckLayoutManager,
+    LayoutBundle,
+    PanelGeometry,
+    default_panel_geometries,
+    snap_to_grid_px,
+)
 from .models import (
     AgentMatrixRow,
     AgentMatrixStatus,
@@ -43,6 +51,7 @@ __all__ = [
     "DeckClientCommand",
     "DeckCommandResult",
     "DeckCommandType",
+    "DeckLayoutManager",
     "DeckMode",
     "DeckTelemetryFrame",
     "DeckTelemetryHub",
@@ -52,13 +61,18 @@ __all__ = [
     "HUD_WORKSPACES_17",
     "JarvisAppConfig",
     "JarvisApplication",
+    "LayoutBundle",
     "OrchestratorStepItem",
+    "PanelGeometry",
     "RecentActivityItem",
+    "SNAP_GRID_PX",
     "SituationalState",
     "WorkspaceDataService",
     "WorkspaceSnapshot",
     "attach_interface_routes",
     "create_fastapi_app",
     "default_honest_feed_widgets",
+    "default_panel_geometries",
     "register_interface_gateway_service",
+    "snap_to_grid_px",
 ]

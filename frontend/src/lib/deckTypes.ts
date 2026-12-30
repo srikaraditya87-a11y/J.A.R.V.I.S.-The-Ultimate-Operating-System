@@ -41,6 +41,36 @@ export interface SituationalState {
   updated_at: string;
 }
 
+export interface PanelGeometry {
+  panel_id: string;
+  label: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  visible: boolean;
+  pinned: boolean;
+  z_index: number;
+}
+
+export interface LayoutBundle {
+  layout_id: string;
+  name: string;
+  version: number;
+  environment: string;
+  active_workspace: string;
+  active_workspace_slug: string;
+  deck_mode: DeckMode;
+  centerpiece: CenterpieceView;
+  accent_hex: string;
+  manual_layout_locked: boolean;
+  snap_to_grid: boolean;
+  reduced_motion: boolean;
+  high_contrast: boolean;
+  panels: PanelGeometry[];
+  updated_at: string;
+}
+
 export interface DeckVisualState {
   deck_mode: DeckMode;
   centerpiece: CenterpieceView;
@@ -50,10 +80,12 @@ export interface DeckVisualState {
   accent_hex: string;
   background_hex: string;
   manual_layout_locked: boolean;
+  snap_to_grid: boolean;
   reduced_motion: boolean;
   high_contrast: boolean;
   hovered: boolean;
   active_layout_id: string | null;
+  panels: PanelGeometry[];
 }
 
 export interface DeckTelemetryFrame {

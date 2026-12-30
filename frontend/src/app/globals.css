@@ -10,3 +10,27 @@ body {
   color: #f0f8ff;
   overflow: hidden;
 }
+
+/* Crisp WCAG keyboard focus visibility */
+:focus-visible {
+  outline: 2px solid #00d4ff;
+  outline-offset: 2px;
+}
+
+/* Pure-black High Contrast HUD overrides */
+[data-high-contrast="true"] section,
+[data-high-contrast="true"] aside,
+[data-high-contrast="true"] header > div > div,
+[data-high-contrast="true"] footer > * {
+  background-color: #000000 !important;
+  border-color: #00f0ff !important;
+  color: #ffffff !important;
+}
+
+[data-high-contrast="true"] button,
+[data-high-contrast="true"] input,
+[data-high-contrast="true"] select,
+[data-high-contrast="true"] textarea {
+  border-color: #ffffff !important;
+  color: #ffffff !important;
+}

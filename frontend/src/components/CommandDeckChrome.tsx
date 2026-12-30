@@ -7,9 +7,13 @@ import type {
   ChatEntry,
   DeckMode,
   DeckTelemetryFrame,
+  LayoutBundle,
+  PanelGeometry,
   WorkspaceSnapshot,
 } from "../lib/deckTypes";
+import { useDeckKeyboardNav } from "../lib/keyboardNav";
 import {
+  fetchSavedLayouts,
   fetchWorkspaceSnapshot,
   LocalDeckSocketClient,
   postDeckCommand,
@@ -20,6 +24,7 @@ import { BottomStatusStrip } from "./BottomStatusStrip";
 import { CommandDeckDock } from "./CommandDeckDock";
 import { DualModeRail } from "./DualModeRail";
 import { EarthGlobeCanvas } from "./EarthGlobeCanvas";
+import { LayoutManagerDrawer } from "./LayoutManagerDrawer";
 import { NeuralNetworkCanvas, type StimulusPulseSignal } from "./NeuralNetworkCanvas";
 import { OrbitalTelemetryCards } from "./OrbitalTelemetryCards";
 import { SecurityAirlockCard } from "./SecurityAirlockCard";
@@ -54,6 +59,9 @@ export function CommandDeckChrome() {
   const [activeSlug, setActiveSlug] = useState<string>("command_deck");
   const [workspaceSnap, setWorkspaceSnap] = useState<WorkspaceSnapshot | null>(null);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
+  const [layoutDrawerOpen, setLayoutDrawerOpen] = useState(false);
+  const [savedLayouts, setSavedLayouts] = useState<LayoutBundle[]>([]);
+  const [activeLayoutId, setActiveLayoutId] = useState<string | null>(null);
   const [pulseSignal, setPulseSignal] = useState<StimulusPulseSignal>({
     seq: 0,
     strength: 0.2,
@@ -62,6 +70,13 @@ export function CommandDeckChrome() {
 
   const clientRef = useRef<LocalDeckSocketClient | null>(null);
   const pulseSeqRef = useRef(0);
+  const commandInputRef = useRef<HTMLInputElement | null>(null);
+
+  const refreshLayouts = useCallback(async () => {
+    const res = await fetchSavedLayouts();
+    setActiveLayoutId(res.active_layout_id);
+    setSavedLayouts(res.layouts);
+  }, []);
 
   const fireStimulus = useCallback((strength: number, shockwave: boolean) => {
     pulseSeqRef.current += 1;
@@ -146,26 +161,50 @@ export function CommandDeckChrome() {
     clientRef.current = client;
     client.connect();
 
-    const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === "F9") {
-        ev.preventDefault();
-        fireStimulus(0.12, false);
-        void dispatchCommand("trigger_silence", { source: "global_f9" });
-      } else if (ev.key === "Tab" && ev.altKey) {
-        ev.preventDefault();
-        const next: DeckMode =
-          telemetry?.visual_state.deck_mode === "command_deck"
-            ? "focus_neural"
-            : "command_deck";
-        void dispatchCommand("set_deck_mode", { deck_mode: next });
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
       client.disconnect();
     };
-  }, [fireStimulus, telemetry?.visual_state.deck_mode]);
+  }, [fireStimulus]);
+
+  useDeckKeyboardNav({
+    onF9Silence: () => {
+      fireStimulus(0.12, false);
+      void dispatchCommand("trigger_silence", { source: "global_f9" });
+    },
+    onFocusCommandBar: () => {
+      commandInputRef.current?.focus();
+    },
+    onToggleDeckMode: () => {
+      const next: DeckMode =
+        telemetry?.visual_state.deck_mode === "command_deck" ? "focus_neural" : "command_deck";
+      void dispatchCommand("set_deck_mode", { deck_mode: next });
+    },
+    onToggleCenterpiece: () => {
+      switchCenterpiece(localCenterpiece === "earth_globe" ? "neural_network" : "earth_globe");
+    },
+    onToggleLayoutDrawer: () => {
+      setLayoutDrawerOpen((prev) => {
+        const next = !prev;
+        if (next) void refreshLayouts();
+        return next;
+      });
+    },
+    onToggleHighContrast: () => {
+      const nextContrast = !(telemetry?.visual_state.high_contrast ?? false);
+      void dispatchCommand("set_theme", {
+        accent_hex: telemetry?.visual_state.accent_hex ?? "#00D4FF",
+        high_contrast: nextContrast,
+      });
+    },
+    onEscapeClose: () => {
+      if (layoutDrawerOpen) {
+        setLayoutDrawerOpen(false);
+      } else if (activeSlug !== "command_deck" && activeSlug !== "globe_3d") {
+        void loadWorkspace("command_deck");
+        void dispatchCommand("switch_workspace", { workspace_slug: "command_deck" });
+      }
+    },
+  });
 
   async function dispatchCommand(commandType: string, payload: Record<string, unknown> = {}) {
     const sent = clientRef.current?.sendCommand(commandType, payload) ?? false;
@@ -226,6 +265,7 @@ export function CommandDeckChrome() {
 
   return (
     <main
+      data-high-contrast={visual?.high_contrast ? "true" : "false"}
       onMouseEnter={() => {
         fireStimulus(0.45, false);
         void dispatchCommand("hover_reveal", { hovered: true });
@@ -396,10 +436,41 @@ export function CommandDeckChrome() {
         )
       )}
 
+      <LayoutManagerDrawer
+        open={layoutDrawerOpen}
+        accentHex={accentHex}
+        snapToGrid={visual?.snap_to_grid ?? true}
+        manualLayoutLocked={visual?.manual_layout_locked ?? false}
+        activeLayoutId={visual?.active_layout_id ?? activeLayoutId}
+        layouts={savedLayouts}
+        panels={(visual?.panels as PanelGeometry[]) ?? []}
+        onClose={() => setLayoutDrawerOpen(false)}
+        onSaveLayout={(name) => {
+          void dispatchCommand("save_layout", { name }).then(() => refreshLayouts());
+        }}
+        onLoadLayout={(layoutId) => {
+          void dispatchCommand("load_layout", { layout_id: layoutId }).then(() => refreshLayouts());
+        }}
+        onDeleteLayout={(layoutId) => {
+          void dispatchCommand("delete_layout", { layout_id: layoutId }).then(() => refreshLayouts());
+        }}
+        onToggleLock={() => void dispatchCommand("toggle_layout_lock")}
+        onToggleSnapToGrid={() => void dispatchCommand("toggle_snap_to_grid")}
+        onUpdatePanel={(panelId, patch) => {
+          void dispatchCommand("update_panel_layout", { panel_id: panelId, ...patch });
+        }}
+        onResetPanels={() => void dispatchCommand("reset_panel_layout")}
+      />
+
       <BottomStatusStrip
         telemetry={telemetry}
         accentHex={accentHex}
         wsLatencyMs={wsLatencyMs}
+        inputRef={commandInputRef}
+        onOpenLayouts={() => {
+          setLayoutDrawerOpen(true);
+          void refreshLayouts();
+        }}
         onSubmitCommand={submitUtterance}
         onKeystrokeStimulus={() => fireStimulus(0.28, false)}
         onToggleLock={() => void dispatchCommand("toggle_layout_lock")}

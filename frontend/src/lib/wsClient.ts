@@ -2,6 +2,7 @@ import type {
   AutoSurfacePayload,
   DeckTelemetryFrame,
   DeckWSMessage,
+  LayoutBundle,
   WorkspaceSnapshot,
 } from "./deckTypes";
 
@@ -135,6 +136,23 @@ export async function postDeckCommand(
   return (await res.json()) as Record<string, unknown>;
 }
 
+export async function fetchSavedLayouts(): Promise<{
+  active_layout_id: string | null;
+  layouts: LayoutBundle[];
+}> {
+  const res = await fetch(`${LOCAL_API_BASE}/api/v1/deck/layouts`);
+  if (!res.ok) {
+    return { active_layout_id: null, layouts: [] };
+  }
+  const body = (await res.json()) as {
+    data?: { active_layout_id?: string | null; layouts?: LayoutBundle[] };
+  };
+  return {
+    active_layout_id: body.data?.active_layout_id ?? null,
+    layouts: body.data?.layouts ?? [],
+  };
+}
+
 export async function fetchWorkspaceSnapshot(slug: string): Promise<WorkspaceSnapshot> {
   const res = await fetch(`${LOCAL_API_BASE}/api/v1/deck/workspace/${encodeURIComponent(slug)}`);
   if (!res.ok) {
@@ -160,4 +178,21 @@ export async function postWorkspaceAction(
     throw new Error(`Workspace action '${slug}.${action}' failed (${res.status})`);
   }
   return (await res.json()) as Record<string, unknown>;
+}
+
+export async function fetchSavedLayouts(): Promise<{
+  active_layout_id: string | null;
+  layouts: LayoutBundle[];
+}> {
+  const res = await fetch(`${LOCAL_API_BASE}/api/v1/deck/layouts`);
+  if (!res.ok) {
+    return { active_layout_id: null, layouts: [] };
+  }
+  const body = (await res.json()) as {
+    data?: { active_layout_id?: string | null; layouts?: LayoutBundle[] };
+  };
+  return {
+    active_layout_id: body.data?.active_layout_id ?? null,
+    layouts: body.data?.layouts ?? [],
+  };
 }

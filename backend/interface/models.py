@@ -51,6 +51,12 @@ class DeckCommandType(StrEnum):
     TOGGLE_AMBIENT_BUFFER = "toggle_ambient_buffer"
     TOGGLE_CAMERA = "toggle_camera"
     SAVE_LAYOUT = "save_layout"
+    LIST_LAYOUTS = "list_layouts"
+    LOAD_LAYOUT = "load_layout"
+    DELETE_LAYOUT = "delete_layout"
+    UPDATE_PANEL_LAYOUT = "update_panel_layout"
+    RESET_PANEL_LAYOUT = "reset_panel_layout"
+    TOGGLE_SNAP_TO_GRID = "toggle_snap_to_grid"
     TRIGGER_SILENCE = "trigger_silence"
     DECIDE_APPROVAL = "decide_approval"
     SUBMIT_UTTERANCE = "submit_utterance"
@@ -122,10 +128,12 @@ class DeckVisualState(BaseModel):
     accent_hex: str = "#00D4FF"
     background_hex: str = "#000000"
     manual_layout_locked: bool = False
+    snap_to_grid: bool = True
     reduced_motion: bool = False
     high_contrast: bool = False
     hovered: bool = False
     active_layout_id: UUID | None = None
+    panels: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class DeckTelemetryFrame(BaseModel):
