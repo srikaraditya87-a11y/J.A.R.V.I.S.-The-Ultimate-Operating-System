@@ -1,4 +1,4 @@
-"""Layer 4: 25-Agent Execution Framework, Tool Authorization & 9-State Persistent Task Machine.
+"""Layer 4: 25-Agent Execution Framework, Principal Agents & 9-State Persistent Task Machine.
 
 Dependency rule: May ONLY import stdlib, third-party libs, jarvis_contracts (Layer 0),
 backend.kernel (Layer 0), backend.storage (Layer 1), backend.bus (Layer 2),
@@ -25,6 +25,18 @@ from .base import (
     RegisteredTool,
     SubagentResult,
     ToolAuthorizationError,
+)
+from .domain import (
+    CentralOrchestratorAgent,
+    CommunicationsAgent,
+    DiagnosticsAgent,
+    NavigationAgent,
+    NewsIntelligenceAgent,
+    SystemControlAgent,
+    WeatherEnvironmentAgent,
+    WebBrowserAgent,
+    register_agents_01_08,
+    register_default_tools_01_08,
 )
 from .runtime import AgentCollaborationError, AgentRegistrationError, AgentRuntime
 from .task_machine import ALLOWED_TRANSITIONS, InvalidTaskTransitionError, TaskStateMachine
@@ -77,10 +89,20 @@ __all__ = [
     "ApprovalRequiredError",
     "BaseAgent",
     "BaseSubagent",
+    "CentralOrchestratorAgent",
+    "CommunicationsAgent",
+    "DiagnosticsAgent",
     "InvalidTaskTransitionError",
+    "NavigationAgent",
+    "NewsIntelligenceAgent",
     "RegisteredTool",
     "SubagentResult",
+    "SystemControlAgent",
     "TaskStateMachine",
     "ToolAuthorizationError",
+    "WeatherEnvironmentAgent",
+    "WebBrowserAgent",
     "register_agent_runtime_service",
+    "register_agents_01_08",
+    "register_default_tools_01_08",
 ]
