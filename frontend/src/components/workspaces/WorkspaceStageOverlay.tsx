@@ -10,12 +10,19 @@ import {
   SecurityAirlockWorkspace,
   type WorkspaceActionHandler,
 } from "./KernelWorkspaces";
+import { CommsCalendarWorkspace, SettingsWorkspace } from "./LifeWorkspaces";
 import {
   CognitiveChatWorkspace,
   MemoryVaultWorkspace,
   ReportsWorkspace,
   ResearchWorkspace,
 } from "./MindWorkspaces";
+import {
+  MarketsWorkspace,
+  NewsWorkspace,
+  SportsLiveWorkspace,
+  WebMediaWorkspace,
+} from "./WorldWorkspaces";
 
 interface WorkspaceStageOverlayProps {
   slug: string;
@@ -42,16 +49,18 @@ export function WorkspaceStageOverlay({
   onAction,
   onDecideApproval,
 }: WorkspaceStageOverlayProps) {
+  const isSpatialStage = slug === "command_deck" || slug === "globe_3d";
+
   useEffect(() => {
-    if (slug === "command_deck" || slug === "globe_3d") return;
+    if (isSpatialStage) return;
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") onCloseToStage();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onCloseToStage, slug]);
+  }, [isSpatialStage, onCloseToStage]);
 
-  if (slug === "command_deck" || slug === "globe_3d") {
+  if (isSpatialStage) {
     return null;
   }
 
@@ -150,12 +159,21 @@ export function WorkspaceStageOverlay({
             onSubmitCommand={onSubmitCommand}
             onAction={onAction}
           />
+        ) : slug === "news" ? (
+          <NewsWorkspace snapshot={snapshot} accentHex={accentHex} onAction={onAction} />
+        ) : slug === "markets" ? (
+          <MarketsWorkspace snapshot={snapshot} accentHex={accentHex} onAction={onAction} />
+        ) : slug === "sports_live" ? (
+          <SportsLiveWorkspace snapshot={snapshot} accentHex={accentHex} onAction={onAction} />
+        ) : slug === "web_media" ? (
+          <WebMediaWorkspace snapshot={snapshot} accentHex={accentHex} onAction={onAction} />
+        ) : slug === "comms_calendar" ? (
+          <CommsCalendarWorkspace snapshot={snapshot} accentHex={accentHex} onAction={onAction} />
+        ) : slug === "settings" ? (
+          <SettingsWorkspace snapshot={snapshot} accentHex={accentHex} onAction={onAction} />
         ) : (
           <div className="space-y-2 rounded-xl border border-white/10 bg-black/60 p-4 text-xs">
             <p className="text-slate-200">{snapshot.summary}</p>
-            <pre className="overflow-x-auto text-[11px] text-slate-400">
-              {JSON.stringify(snapshot.data, null, 2)}
-            </pre>
           </div>
         )}
       </div>

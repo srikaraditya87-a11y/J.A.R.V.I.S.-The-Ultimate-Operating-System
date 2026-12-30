@@ -1,13 +1,19 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from decimal import Decimal
+import re
 from typing import Any
+from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from jarvis_contracts import (
     AgentDomain,
+    ApprovalCategory,
+    ConversationMode,
     MemoryLayer,
+    VoiceProvider,
 )
 
 from backend.agents import AgentRuntime
@@ -15,9 +21,11 @@ from backend.commands import VoiceMacroMatcher
 from backend.orchestrator import PersonalityEngine, ProactiveCircumstanceEngine
 from backend.security import SecurityRuntime
 from backend.storage import StorageContainer
-from backend.voice import AmbientAudioRingBuffer, VoicePipelineCoordinator
+from backend.voice import AmbientAudioRingBuffer, VoicePipelineCoordinator, VoiceTTSRouter
 
 from .models import FeedWidgetStatus
+
+_HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 
 class WorkspaceSnapshot(BaseModel):
@@ -68,6 +76,7 @@ class WorkspaceDataService:
         voice_pipeline: VoicePipelineCoordinator | None = None,
         ambient_buffer: AmbientAudioRingBuffer | None = None,
         circumstance_engine: ProactiveCircumstanceEngine | None = None,
+        tts: VoiceTTSRouter | None = None,
         macro_matcher: VoiceMacroMatcher | None = None,
     ) -> None:
         self._storage = storage
@@ -77,6 +86,7 @@ class WorkspaceDataService:
         self._voice_pipeline = voice_pipeline
         self._ambient_buffer = ambient_buffer
         self._circumstance = circumstance_engine
+        self._tts = tts
         self._macros = macro_matcher or VoiceMacroMatcher.from_yaml()
 
     async def get_snapshot(
@@ -111,66 +121,19 @@ class WorkspaceDataService:
         if cleaned == "reports":
             return await self._snapshot_reports(title, pillar)
 
-        if cleaned in {"news", "markets", "sports_live"}:
-            widget_key = {
-                "news": "news_global",
-                "markets": "markets_universal",
-                "sports_live": "sports_universal",
-            }[cleaned]
-            w = widgets.get(widget_key)
-            return WorkspaceSnapshot(
-                slug=cleaned,
-                title=title,
-                pillar=pillar,
-                summary=w.summary if w else "Unavailable (connector offline or API key unset).",
-                data={
-                    "widget": w.model_dump(mode="json") if w else None,
-                    "freshness": w.freshness.value if w else "unavailable",
-                },
-                actions_available=(),
-            )
-
+        if cleaned == "news":
+            return self._snapshot_news(title, pillar, widgets.get("news_global"))
+        if cleaned == "markets":
+            return await self._snapshot_markets(title, pillar, widgets.get("markets_universal"))
+        if cleaned == "sports_live":
+            return self._snapshot_sports(title, pillar, widgets.get("sports_universal"))
         if cleaned == "web_media":
-            bookmarks = await self._storage.settings.get_setting("media.video_bookmarks", default=[])
-            return WorkspaceSnapshot(
-                slug=cleaned,
-                title=title,
-                pillar=pillar,
-                summary=f"Non-music video utilities active ({len(bookmarks)} bookmark(s); music disabled).",
-                data={"music_controls_enabled": False, "bookmarks": bookmarks},
-                actions_available=(),
-            )
+            return await self._snapshot_web_media(title, pillar)
 
         if cleaned == "comms_calendar":
-            events = await self._storage.settings.get_setting("scheduler.calendar_events", default=[])
-            reminders = await self._storage.settings.get_setting("scheduler.reminders", default=[])
-            routines = await self._storage.settings.get_setting("scheduler.routines", default=[])
-            return WorkspaceSnapshot(
-                slug=cleaned,
-                title=title,
-                pillar=pillar,
-                summary=f"{len(events)} event(s), {len(reminders)} reminder(s), {len(routines)} routine(s).",
-                data={"events": events, "reminders": reminders, "routines": routines},
-                actions_available=(),
-            )
-
+            return await self._snapshot_comms_calendar(title, pillar)
         if cleaned == "settings":
-            theme = await self._storage.settings.get_setting("deck.theme", default={"accent_hex": "#00D4FF"})
-            a11y = await self._storage.settings.get_setting("accessibility.preferences", default={})
-            return WorkspaceSnapshot(
-                slug=cleaned,
-                title=title,
-                pillar=pillar,
-                summary="Local voice, ambient buffer, theme, and accessibility preferences.",
-                data={
-                    "theme": theme,
-                    "accessibility": a11y,
-                    "ambient_buffer_enabled": bool(self._ambient_buffer and self._ambient_buffer.enabled),
-                    "ambient_window_seconds": self._ambient_buffer.window_seconds if self._ambient_buffer else 45,
-                    "lockdown_active": self._security.lockdown.is_active,
-                },
-                actions_available=(),
-            )
+            return await self._snapshot_settings(title, pillar)
 
         return WorkspaceSnapshot(
             slug=cleaned,
@@ -189,7 +152,7 @@ class WorkspaceDataService:
         *,
         actor: str = "local_owner",
     ) -> dict[str, Any]:
-        """Executes typed interactive actions from KERNEL and MIND workspace views."""
+        """Executes typed interactive actions across KERNEL, MIND, WORLD, and LIFE workspaces."""
         ws = slug.strip().lower()
         act = action.strip().lower()
 
@@ -338,6 +301,232 @@ class WorkspaceDataService:
                     "succeeded": True,
                     "summary": "Emergency Lockdown activated; outbound traffic frozen & ambient RAM purged.",
                     "data": state.model_dump(mode="json"),
+                }
+
+        if ws == "markets":
+            if act == "log_expense":
+                return await self._run_agent(
+                    AgentDomain.FINANCE,
+                    f"Log expense: {payload.get('description', 'Expense')}",
+                    {
+                        "action": "log_expense",
+                        "amount": payload["amount"],
+                        "currency": str(payload.get("currency", "INR")).upper(),
+                        "category": str(payload.get("category", "general")).lower(),
+                        "description": str(payload.get("description", "Logged expense")).strip(),
+                        "payment_method": payload.get("payment_method", "UPI"),
+                        "logged_via": str(payload.get("logged_via", "workspace_ui")),
+                    },
+                )
+            if act == "evaluate_alerts":
+                return await self._run_agent(
+                    AgentDomain.FINANCE,
+                    "Evaluate market price alerts",
+                    {
+                        "quotes": list(payload.get("quotes", [])),
+                        "threshold_pct": float(payload.get("threshold_pct", 3.0)),
+                    },
+                )
+            if act == "attempt_trade":
+                return await self._run_agent(
+                    AgentDomain.FINANCE,
+                    str(payload.get("instruction", "Execute trade order")),
+                    {"action": "execute_trade", "autonomous_transaction": True},
+                )
+
+        if ws == "news":
+            if act == "digest":
+                return await self._run_agent(
+                    AgentDomain.NEWS,
+                    str(payload.get("topic", "Global and India news digest")),
+                    {
+                        "topic": str(payload.get("topic", "")),
+                        "articles": list(payload.get("articles", [])),
+                    },
+                )
+
+        if ws == "sports_live":
+            if act == "track_sport":
+                return await self._run_agent(
+                    AgentDomain.SPORTS,
+                    f"Track live {payload.get('sport', 'all')} fixtures",
+                    {
+                        "sport": str(payload.get("sport", "all")).lower(),
+                        "matches": list(payload.get("matches", [])),
+                    },
+                )
+
+        if ws == "web_media":
+            if act == "bookmark_video":
+                title_val = str(payload.get("title", "")).strip()
+                url_val = str(payload.get("url", "")).strip()
+                if not title_val or not url_val:
+                    raise ValueError("Both 'title' and 'url' are required to bookmark a video.")
+                return await self._run_agent(
+                    AgentDomain.MEDIA_UTILITIES,
+                    f"Bookmark video: {title_val}",
+                    {"action": "bookmark", "title": title_val, "url": url_val},
+                )
+            if act == "video_query":
+                query_text = str(payload.get("query", "")).strip()
+                if not query_text:
+                    raise ValueError("Video search query must be non-empty.")
+                return await self._run_agent(
+                    AgentDomain.MEDIA_UTILITIES,
+                    query_text,
+                    {
+                        "action": "video",
+                        "query": query_text,
+                        "media_type": payload.get("media_type"),
+                    },
+                )
+
+        if ws == "comms_calendar":
+            if act == "add_event":
+                title_val = str(payload.get("title", "")).strip()
+                starts_at = str(payload.get("starts_at", "")).strip()
+                if not title_val or not starts_at:
+                    raise ValueError("Both 'title' and 'starts_at' are required for calendar events.")
+                return await self._run_agent(
+                    AgentDomain.SCHEDULER,
+                    f"Schedule event: {title_val}",
+                    {
+                        "action": "add_event",
+                        "title": title_val,
+                        "starts_at": starts_at,
+                        "timezone": str(payload.get("timezone", "Asia/Kolkata")),
+                    },
+                )
+            if act == "add_reminder":
+                msg = str(payload.get("message", "")).strip()
+                if not msg:
+                    raise ValueError("Reminder 'message' is required.")
+                return await self._run_agent(
+                    AgentDomain.SCHEDULER,
+                    f"Add reminder: {msg}",
+                    {
+                        "action": "add_reminder",
+                        "message": msg,
+                        "due_at": str(payload.get("due_at", "")),
+                    },
+                )
+            if act == "draft_message":
+                return await self._run_agent(
+                    AgentDomain.COMMUNICATIONS,
+                    f"Draft message to {payload.get('recipient', 'recipient')}",
+                    {
+                        "action": "draft",
+                        "recipient": str(payload.get("recipient", "")).strip(),
+                        "subject": str(payload.get("subject", "")).strip(),
+                        "body": str(payload.get("body", "")).strip(),
+                        "channel": str(payload.get("channel", "email")),
+                    },
+                )
+            if act == "send_message":
+                recipient = str(payload.get("recipient", "")).strip()
+                body_text = str(payload.get("body", "")).strip()
+                if not recipient or not body_text:
+                    raise ValueError("Outbound message requires 'recipient' and 'body'.")
+                channel = str(payload.get("channel", "email"))
+                subject = str(payload.get("subject", "")).strip()
+                apv = await self._security.approvals.request_approval(
+                    category=ApprovalCategory.SEND_MESSAGE,
+                    requesting_agent=AgentDomain.COMMUNICATIONS,
+                    command_id="comms.send_message",
+                    summary=f"Send {channel} message to {recipient}",
+                    exact_action_preview={
+                        "channel": channel,
+                        "recipient": recipient,
+                        "subject": subject,
+                        "body_preview": body_text[:280],
+                    },
+                    idempotency_key=f"ws_send:{uuid4().hex}",
+                    lockdown_blocks_elevated=self._security.lockdown.state.elevated_approvals_blocked,
+                )
+                return {
+                    "succeeded": True,
+                    "requires_approval": True,
+                    "approval_id": str(apv.approval_id),
+                    "summary": f"Outbound message to {recipient} staged in Security Airlock for approval.",
+                    "data": {
+                        "approval_id": str(apv.approval_id),
+                        "category": ApprovalCategory.SEND_MESSAGE.value,
+                        "recipient": recipient,
+                    },
+                }
+
+        if ws == "settings":
+            if act == "update_theme":
+                accent = str(payload.get("accent_hex", "")).strip()
+                if not _HEX_COLOR_RE.match(accent):
+                    raise ValueError(f"Invalid accent_hex '{accent}'; expected #RRGGBB.")
+                accent_up = accent.upper()
+                theme = {"background_hex": "#000000", "accent_hex": accent_up}
+                await self._storage.settings.set_setting("deck.theme", theme)
+                return {
+                    "succeeded": True,
+                    "summary": f"Accent colour updated to {accent_up}.",
+                    "data": {"theme": theme, "accent_hex": accent_up},
+                }
+            if act == "update_accessibility":
+                return await self._run_agent(
+                    AgentDomain.WELLBEING,
+                    "Update accessibility preferences",
+                    {"action": "accessibility", **payload},
+                )
+            if act == "update_ambient":
+                enabled = bool(payload.get("enabled", True))
+                window_sec = max(15, min(60, int(payload.get("window_seconds", 45))))
+                await self._storage.settings.set_setting(
+                    "situational.ambient_buffer",
+                    {"enabled": enabled, "window_seconds": window_sec},
+                )
+                if self._ambient_buffer is not None:
+                    self._ambient_buffer.configure(enabled=enabled, window_seconds=window_sec)
+                return {
+                    "succeeded": True,
+                    "summary": f"Ambient RAM buffer {'enabled' if enabled else 'purged & disabled'} ({window_sec}s).",
+                    "data": {"enabled": enabled, "window_seconds": window_sec},
+                }
+            if act == "update_conversation_mode":
+                mode = ConversationMode(str(payload["mode"]))
+                if self._personality is not None:
+                    await self._personality.set_conversation_mode(mode)
+                return {
+                    "succeeded": True,
+                    "summary": f"Conversation mode switched to '{mode.value}'.",
+                    "data": {"conversation_mode": mode.value},
+                }
+            if act == "update_voice_settings":
+                if self._tts is None:
+                    raise RuntimeError("VoiceTTSRouter is not wired into WorkspaceDataService.")
+                primary = (
+                    VoiceProvider(str(payload["primary_provider"]))
+                    if "primary_provider" in payload and payload["primary_provider"]
+                    else None
+                )
+                state = await self._tts.update_audio_settings(
+                    primary_provider=primary,
+                    speaking_rate=(
+                        float(payload["speaking_rate"]) if "speaking_rate" in payload else None
+                    ),
+                    volume_pct=int(payload["volume_pct"]) if "volume_pct" in payload else None,
+                    piper_voice_model=(
+                        str(payload["piper_voice_model"])
+                        if "piper_voice_model" in payload
+                        else None
+                    ),
+                )
+                return {
+                    "succeeded": True,
+                    "summary": (
+                        f"Voice settings saved (provider={state.primary_provider.value}, "
+                        f"rate={state.speaking_rate}x, vol={state.volume_pct}%)."
+                    ),
+                    "data": {
+                        "voice_state": state.model_dump(mode="json"),
+                        "piper_voice_model": self._tts.get_voice_id(VoiceProvider.PIPER_LOCAL),
+                    },
                 }
 
         raise ValueError(f"Unsupported workspace action '{action}' for workspace '{slug}'.")
@@ -563,4 +752,188 @@ class WorkspaceDataService:
             summary=f"{len(reports)} persisted research report(s) and project snapshot(s).",
             data={"reports": reports},
             actions_available=(),
+        )
+
+    def _snapshot_news(
+        self, title: str, pillar: str, widget: FeedWidgetStatus | None
+    ) -> WorkspaceSnapshot:
+        freshness = widget.freshness.value if widget else "unavailable"
+        return WorkspaceSnapshot(
+            slug="news",
+            title=title,
+            pillar=pillar,
+            summary=widget.summary if widget else "Unavailable (RSS connectors not yet polled).",
+            data={
+                "freshness": freshness,
+                "widget": widget.model_dump(mode="json") if widget else None,
+                "configured_sources": ["BBC World", "BBC Technology", "The Hindu"],
+                "prompt_injection_shield": True,
+            },
+            actions_available=("digest",),
+        )
+
+    async def _snapshot_markets(
+        self, title: str, pillar: str, widget: FeedWidgetStatus | None
+    ) -> WorkspaceSnapshot:
+        expenses = await self._storage.memories.list_expenses(limit=50)
+        by_cur: dict[str, Decimal] = {}
+        by_cat: dict[str, Decimal] = {}
+        for exp in expenses:
+            by_cur[exp.currency] = by_cur.get(exp.currency, Decimal("0")) + exp.amount
+            by_cat[exp.category] = by_cat.get(exp.category, Decimal("0")) + exp.amount
+
+        freshness = widget.freshness.value if widget else "unavailable"
+        return WorkspaceSnapshot(
+            slug="markets",
+            title=title,
+            pillar=pillar,
+            summary=(
+                f"Live market feed: {freshness.upper()} · "
+                f"{len(expenses)} personal expense(s) logged in Voice Finance Tracker."
+            ),
+            data={
+                "freshness": freshness,
+                "widget": widget.model_dump(mode="json") if widget else None,
+                "watchlist": ["NIFTY 50 (NSE)", "S&P 500", "BTC/USDT", "Gold Spot"],
+                "autonomous_trading_prohibited": True,
+                "default_currency": "INR",
+                "expense_count": len(expenses),
+                "totals_by_currency": {k: str(v) for k, v in by_cur.items()},
+                "totals_by_category": {k: str(v) for k, v in by_cat.items()},
+                "expenses": [e.model_dump(mode="json") for e in expenses[:15]],
+            },
+            actions_available=("log_expense", "evaluate_alerts", "attempt_trade"),
+        )
+
+    def _snapshot_sports(
+        self, title: str, pillar: str, widget: FeedWidgetStatus | None
+    ) -> WorkspaceSnapshot:
+        freshness = widget.freshness.value if widget else "unavailable"
+        return WorkspaceSnapshot(
+            slug="sports_live",
+            title=title,
+            pillar=pillar,
+            summary=widget.summary if widget else "Unavailable (sports connectors offline or API keys unset).",
+            data={
+                "freshness": freshness,
+                "widget": widget.model_dump(mode="json") if widget else None,
+                "supported_sports": ["all", "cricket", "football", "basketball", "tennis", "f1"],
+            },
+            actions_available=("track_sport",),
+        )
+
+    async def _snapshot_web_media(self, title: str, pillar: str) -> WorkspaceSnapshot:
+        bookmarks = list(
+            await self._storage.settings.get_setting("media.video_bookmarks", default=[])
+        )
+        return WorkspaceSnapshot(
+            slug="web_media",
+            title=title,
+            pillar=pillar,
+            summary=f"Non-music video utilities active ({len(bookmarks)} bookmark(s); music disabled per v5.2).",
+            data={
+                "music_controls_enabled": False,
+                "ssrf_guard_active": True,
+                "prompt_injection_guard_active": True,
+                "bookmarks": bookmarks,
+            },
+            actions_available=("bookmark_video", "video_query"),
+        )
+
+    async def _snapshot_comms_calendar(self, title: str, pillar: str) -> WorkspaceSnapshot:
+        events = list(
+            await self._storage.settings.get_setting("scheduler.calendar_events", default=[])
+        )
+        reminders = list(
+            await self._storage.settings.get_setting("scheduler.reminders", default=[])
+        )
+        routines = await self._storage.settings.get_setting("scheduler.routines")
+        if routines is None and self._agents is not None:
+            res = await self._run_agent(
+                AgentDomain.SCHEDULER, "Load built-in proactive routines", {"action": "list_routines"}
+            )
+            routines = list((res.get("data") or {}).get("routines", []))
+        routines = list(routines or [])
+        return WorkspaceSnapshot(
+            slug="comms_calendar",
+            title=title,
+            pillar=pillar,
+            summary=f"{len(events)} event(s) · {len(reminders)} reminder(s) · {len(routines)} proactive routine(s).",
+            data={
+                "events": events,
+                "reminders": reminders,
+                "routines": routines,
+                "outbound_airlock_enforced": True,
+            },
+            actions_available=("add_event", "add_reminder", "draft_message", "send_message"),
+        )
+
+    async def _snapshot_settings(self, title: str, pillar: str) -> WorkspaceSnapshot:
+        theme = dict(
+            await self._storage.settings.get_setting(
+                "deck.theme", default={"background_hex": "#000000", "accent_hex": "#00D4FF"}
+            )
+        )
+        a11y = dict(
+            await self._storage.settings.get_setting(
+                "accessibility.preferences",
+                default={
+                    "reduced_motion": False,
+                    "high_contrast": False,
+                    "keyboard_only": False,
+                    "text_scale": 1.0,
+                    "visual_alerts_for_audio": True,
+                },
+            )
+        )
+        voice_data: dict[str, Any] = {
+            "primary_provider": "piper_local",
+            "speaking_rate": 1.0,
+            "volume_pct": 80,
+            "piper_voice_model": "en_GB-alan-medium",
+        }
+        if self._tts is not None:
+            st = self._tts.session_state
+            voice_data = {
+                "primary_provider": st.primary_provider.value,
+                "fallback_provider": st.fallback_provider.value,
+                "speaking_rate": st.speaking_rate,
+                "volume_pct": st.volume_pct,
+                "piper_voice_model": self._tts.get_voice_id(VoiceProvider.PIPER_LOCAL),
+            }
+
+        conv_mode = (
+            self._personality.conversation_mode.value
+            if self._personality is not None
+            else ConversationMode.COMPANION_TALK_FIRST.value
+        )
+        profile = (
+            self._personality.parameters.profile.value
+            if self._personality is not None
+            else "mature"
+        )
+        return WorkspaceSnapshot(
+            slug="settings",
+            title=title,
+            pillar=pillar,
+            summary="Local theme, accessibility, voice engine, conversation mode & ambient RAM buffer.",
+            data={
+                "theme": theme,
+                "accessibility": a11y,
+                "voice": voice_data,
+                "conversation_mode": conv_mode,
+                "personality_profile": profile,
+                "ambient_buffer_enabled": bool(self._ambient_buffer and self._ambient_buffer.enabled),
+                "ambient_window_seconds": (
+                    self._ambient_buffer.window_seconds if self._ambient_buffer else 45
+                ),
+                "lockdown_active": self._security.lockdown.is_active,
+            },
+            actions_available=(
+                "update_theme",
+                "update_accessibility",
+                "update_ambient",
+                "update_conversation_mode",
+                "update_voice_settings",
+            ),
         )

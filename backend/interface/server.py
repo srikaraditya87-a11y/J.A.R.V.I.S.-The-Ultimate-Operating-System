@@ -254,6 +254,7 @@ class JarvisApplication:
             voice_pipeline=voice_pipeline,
             ambient_buffer=ambient_buffer,
             circumstance_engine=circumstance_engine,
+            tts=speech.tts,
         )
 
         return cls(

@@ -36,6 +36,7 @@ from backend.voice import (
     AmbientAudioRingBuffer,
     VoiceInterruptionController,
     VoicePipelineCoordinator,
+    VoiceTTSRouter,
 )
 
 from .models import (
@@ -285,6 +286,7 @@ class CommandDeckGateway:
         voice_pipeline: VoicePipelineCoordinator | None = None,
         ambient_buffer: AmbientAudioRingBuffer | None = None,
         circumstance_engine: ProactiveCircumstanceEngine | None = None,
+        tts: VoiceTTSRouter | None = None,
     ) -> None:
         self._kernel = kernel
         self._storage = storage
@@ -296,6 +298,7 @@ class CommandDeckGateway:
         self._voice_pipeline = voice_pipeline
         self._ambient_buffer = ambient_buffer
         self._circumstance_engine = circumstance_engine
+        self._tts = tts
 
         self.hub = DeckTelemetryHub(bus)
         self.workspaces = WorkspaceDataService(
@@ -306,6 +309,7 @@ class CommandDeckGateway:
             voice_pipeline=voice_pipeline,
             ambient_buffer=ambient_buffer,
             circumstance_engine=circumstance_engine,
+            tts=tts,
         )
         self._visual_state = DeckVisualState()
         self._situational = SituationalState()
@@ -377,6 +381,13 @@ class CommandDeckGateway:
                     self._visual_state.high_contrast = snap.high_contrast
             except Exception:
                 pass
+
+        saved_a11y = await self._storage.settings.get_setting("accessibility.preferences")
+        if isinstance(saved_a11y, dict):
+            if "reduced_motion" in saved_a11y:
+                self._visual_state.reduced_motion = bool(saved_a11y["reduced_motion"])
+            if "high_contrast" in saved_a11y:
+                self._visual_state.high_contrast = bool(saved_a11y["high_contrast"])
 
         await self.hub.start()
         self._started = True
@@ -880,6 +891,21 @@ class CommandDeckGateway:
                 result = await self.workspaces.execute_action(
                     slug, action, action_payload, actor=command.actor
                 )
+                if slug == "settings" and bool(result.get("succeeded", False)):
+                    res_data = result.get("data") or {}
+                    if action == "update_theme" and isinstance(res_data.get("accent_hex"), str):
+                        self._visual_state.accent_hex = res_data["accent_hex"]
+                    elif action == "update_accessibility":
+                        acc = res_data.get("accessibility") or {}
+                        if "reduced_motion" in acc:
+                            self._visual_state.reduced_motion = bool(acc["reduced_motion"])
+                        if "high_contrast" in acc:
+                            self._visual_state.high_contrast = bool(acc["high_contrast"])
+                    elif action == "update_ambient":
+                        if "enabled" in res_data:
+                            self._situational.ambient_buffer_enabled = bool(res_data["enabled"])
+                        if "window_seconds" in res_data:
+                            self._situational.ambient_window_seconds = int(res_data["window_seconds"])
                 self._situational.stimulus_energy = 0.72
                 self._situational.stimulus_source = f"workspace:{slug}:{action}"
                 await self.broadcast_telemetry_frame()
@@ -1060,6 +1086,7 @@ def register_interface_gateway_service(
     voice_pipeline: VoicePipelineCoordinator | None = None,
     ambient_buffer: AmbientAudioRingBuffer | None = None,
     circumstance_engine: ProactiveCircumstanceEngine | None = None,
+    tts: VoiceTTSRouter | None = None,
 ) -> CommandDeckGateway:
     """Wires CommandDeckGateway into JarvisKernel at Layer 6 (INTERFACE)."""
     gateway = CommandDeckGateway(
@@ -1073,6 +1100,7 @@ def register_interface_gateway_service(
         voice_pipeline=voice_pipeline,
         ambient_buffer=ambient_buffer,
         circumstance_engine=circumstance_engine,
+        tts=tts,
     )
     deps = ["storage_database", "event_bus", "security_runtime"]
     if agents is not None:
