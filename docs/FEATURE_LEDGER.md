@@ -7,7 +7,7 @@
 | `F-002` | Precision 6-Continent Clocks & Universal Live Configs | Integrations | NTP, Open-Meteo, APIs | **Configured** (Phase 0) | `test_drop03_configs.py` | Optional keys needed for NSE/Football/Cricket |
 | `F-003` | Priority-1 Voice Macro Pack (30 Macros) | Commands | Agents 01–24 | **Defined** (Phase 0) | `test_drop03_configs.py` | Handlers wired in Phases 3–11 |
 | `F-004` | 7-Layer Kernel, 30-Table Storage, AES-256-GCM Vault, Security/Bus & `rB-1.00–1.99` Reboot Suite | Kernel / Storage / Security | Postgres/SQLite, Redis, Vault | **Operational** (Phase 1) | `test_drop11`–`13` + `test_rb_100_199_cold_reboot.py` | Postgres/Redis container tests run via Docker/CI |
-| `F-005` | Intelligence Core, Model Router, Personality & Tone Pulse | Orchestrator | Layers 0–2 | Planned (Phase 2) | Pending | — |
+| `F-005` | Intelligence Core: Model Router, 6-Layer Context, Personality Engine, Talk-First, Tone Pulse & 52-Phrase Library | Orchestrator | Layers 0–2 | **Operational** (Phase 2) | `test_drop21`–`23` | Live LLM calls require local Ollama or API keys |
 | `F-006` | 25 Principal Agents + Task Machine | Agents | Orchestrator | Planned (Phase 3) | Pending | — |
 | `F-007` | Multi-Wake-Word Voice + Global F9 | Voice/Desktop | openWakeWord, Tauri | Planned (Phase 4–5) | Pending | — |
 | `F-008` | Original Geometric 3D Command Deck & 17 Workspaces | Interface | Next.js, R3F | Planned (Phase 6–7) | Pending | Screen 3D (original geometry only) |

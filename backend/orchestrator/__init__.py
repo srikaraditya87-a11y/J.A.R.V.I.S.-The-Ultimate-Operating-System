@@ -1,4 +1,4 @@
-"""Layer 3: Intelligence Core — Dynamic Model Router, 6-Layer Context Manager & Conversation Engine.
+"""Layer 3: Intelligence Core — Dynamic Model Router, 6-Layer Context, Personality & Tone Pulse.
 
 Dependency rule: May ONLY import stdlib, third-party libs, jarvis_contracts (Layer 0),
 backend.kernel (Layer 0), backend.storage (Layer 1), backend.bus (Layer 2),
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from jarvis_contracts import KernelLayer
+from jarvis_contracts import ConversationMode, FeatureFlag, KernelLayer
 
 from backend.bus import EventBus
 from backend.kernel import JarvisKernel, ServiceDescriptor
@@ -36,6 +36,18 @@ from .models import (
     ProviderLocality,
     RouterConfig,
 )
+from .personality import (
+    EARLY_PROFILE_BASELINE,
+    MATURE_PROFILE_BASELINE,
+    PersonalityEngine,
+    ProactiveCalloutResult,
+)
+from .phrases import (
+    DEFAULT_PHRASE_ENTRIES,
+    PhraseDeliveryDecision,
+    PhraseEntry,
+    PhraseLibrary,
+)
 from .providers import (
     BaseModelProvider,
     GeminiProvider,
@@ -44,12 +56,20 @@ from .providers import (
     ProviderError,
 )
 from .router import DynamicModelRouter, ModelRoutingError
+from .tone_pulse import ToneWellbeingAnalyser
 
 
 @dataclass
 class ConversationCoreServices:
     context: ContextManager
     conversation: ConversationEngine
+
+
+@dataclass
+class PersonalityServices:
+    personality: PersonalityEngine
+    tone_analyser: ToneWellbeingAnalyser
+    phrases: PhraseLibrary
 
 
 def register_model_router_service(
@@ -95,16 +115,77 @@ def register_model_router_service(
     return router
 
 
+def register_personality_services(
+    kernel: JarvisKernel,
+    storage: StorageContainer,
+    bus: EventBus,
+    *,
+    phrases: PhraseLibrary | None = None,
+) -> PersonalityServices:
+    """Wires PersonalityEngine, 52-Phrase Library, and Opt-In Tone Pulse (Layer 3)."""
+    phrase_lib = phrases or PhraseLibrary()
+    initial_mode = (
+        ConversationMode.COMPANION_TALK_FIRST
+        if kernel.settings.is_feature_enabled(FeatureFlag.COMPANION_TALK_FIRST)
+        else ConversationMode.PROACTIVE
+    )
+    default_tone_opt_in = kernel.settings.is_feature_enabled(
+        FeatureFlag.TONE_WELLBEING_PULSE
+    )
+
+    personality = PersonalityEngine(
+        storage.settings, bus, phrase_lib, initial_mode=initial_mode
+    )
+    tone_analyser = ToneWellbeingAnalyser(
+        storage.settings, bus, default_opt_in=default_tone_opt_in
+    )
+
+    async def _startup() -> None:
+        await personality.start()
+        await tone_analyser.load_persisted_preference()
+
+    kernel.register_service(
+        ServiceDescriptor(
+            name="orchestrator_personality_engine",
+            layer=KernelLayer.ORCHESTRATOR,
+            dependencies=("storage_database", "event_bus"),
+            required=True,
+            description="Dynamic British-English personality, Talk-First governor, 52-phrase library & opt-in tone pulse.",
+            startup=_startup,
+            shutdown=personality.stop,
+            health_check=personality.health_check,
+        )
+    )
+    return PersonalityServices(
+        personality=personality,
+        tone_analyser=tone_analyser,
+        phrases=phrase_lib,
+    )
+
+
 def register_conversation_services(
     kernel: JarvisKernel,
     storage: StorageContainer,
     bus: EventBus,
     security: SecurityRuntime,
     router: DynamicModelRouter,
+    *,
+    personality_services: PersonalityServices | None = None,
 ) -> ConversationCoreServices:
     """Wires 6-layer ContextManager and ConversationEngine into JarvisKernel (Layer 3)."""
     context_mgr = ContextManager(storage, bus, security.injection_guard)
-    conv_engine = ConversationEngine(storage, bus, context_mgr, router)
+    conv_engine = ConversationEngine(
+        storage,
+        bus,
+        context_mgr,
+        router,
+        personality=personality_services.personality if personality_services else None,
+        tone_analyser=personality_services.tone_analyser if personality_services else None,
+    )
+
+    conv_deps = ["orchestrator_context_manager", "orchestrator_model_router"]
+    if personality_services is not None:
+        conv_deps.append("orchestrator_personality_engine")
 
     kernel.register_service(
         ServiceDescriptor(
@@ -122,7 +203,7 @@ def register_conversation_services(
         ServiceDescriptor(
             name="orchestrator_conversation_engine",
             layer=KernelLayer.ORCHESTRATOR,
-            dependencies=("orchestrator_context_manager", "orchestrator_model_router"),
+            dependencies=tuple(conv_deps),
             required=True,
             description="Persistent multi-turn conversation engine with anti-fabrication guard.",
             startup=conv_engine.start,
@@ -141,9 +222,12 @@ __all__ = [
     "ConversationCoreServices",
     "ConversationEngine",
     "ConversationTurnResult",
+    "DEFAULT_PHRASE_ENTRIES",
     "DynamicModelRouter",
+    "EARLY_PROFILE_BASELINE",
     "ExternalContextInput",
     "GeminiProvider",
+    "MATURE_PROFILE_BASELINE",
     "ModelCapabilities",
     "ModelMessage",
     "ModelRequest",
@@ -152,6 +236,12 @@ __all__ = [
     "ModelSpec",
     "OllamaProvider",
     "OpenAICompatibleProvider",
+    "PersonalityEngine",
+    "PersonalityServices",
+    "PhraseDeliveryDecision",
+    "PhraseEntry",
+    "PhraseLibrary",
+    "ProactiveCalloutResult",
     "ProviderCompletion",
     "ProviderError",
     "ProviderLocality",
@@ -159,6 +249,8 @@ __all__ = [
     "ResolvedReference",
     "RouterConfig",
     "SanitisedExternalContext",
+    "ToneWellbeingAnalyser",
     "register_conversation_services",
     "register_model_router_service",
+    "register_personality_services",
 ]
