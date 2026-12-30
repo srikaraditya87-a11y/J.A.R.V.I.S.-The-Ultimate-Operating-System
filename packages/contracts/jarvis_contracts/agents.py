@@ -40,6 +40,8 @@ class TaskRecord(BaseModel):
     priority: int = Field(default=3, ge=1, le=5)
     progress_pct: float = Field(default=0.0, ge=0.0, le=100.0)
     is_overnight_job: bool = False
+    idempotency_key: str | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)
     result: dict[str, Any] | None = None
     error_message: str | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
