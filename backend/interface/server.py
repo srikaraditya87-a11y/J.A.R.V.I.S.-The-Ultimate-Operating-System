@@ -26,7 +26,12 @@ from backend.computer import (
     register_computer_runtime_services,
 )
 from backend.kernel import JarvisKernel
-from backend.orchestrator import PersonalityServices, register_personality_services
+from backend.orchestrator import (
+    PersonalityServices,
+    ProactiveCircumstanceEngine,
+    register_circumstance_service,
+    register_personality_services,
+)
 from backend.security import SecurityRuntime, register_security_services
 from backend.storage import (
     CredentialVault,
@@ -36,11 +41,13 @@ from backend.storage import (
     register_storage_services,
 )
 from backend.voice import (
+    AmbientAudioRingBuffer,
     BaseSTTProvider,
     MultiWakeWordDetector,
     VoicePipelineCoordinator,
     VoiceRuntimeConfig,
     VoiceSpeechServices,
+    register_ambient_buffer_service,
     register_speech_services,
     register_voice_pipeline_service,
     register_wake_word_service,
@@ -133,8 +140,10 @@ class JarvisApplication:
     bus: EventBus
     security: SecurityRuntime
     personality_services: PersonalityServices
+    circumstance_engine: ProactiveCircumstanceEngine
     agents: AgentRuntime
     wake_detector: MultiWakeWordDetector
+    ambient_buffer: AmbientAudioRingBuffer
     speech: VoiceSpeechServices
     voice_pipeline: VoicePipelineCoordinator
     ipc_bridge: CompanionIPCBridge
@@ -173,10 +182,14 @@ class JarvisApplication:
             approval_signing_secret=config.approval_signing_secret,
         )
         personality_services = register_personality_services(kernel, storage, bus)
+        circumstance_engine = register_circumstance_service(kernel, bus)
         agents = register_agent_runtime_service(kernel, storage, bus, security)
 
         wake_detector = register_wake_word_service(
             kernel, storage, bus, config=config.voice_config
+        )
+        ambient_buffer = register_ambient_buffer_service(
+            kernel, window_seconds=45, enabled=True
         )
         speech = register_speech_services(
             kernel,
@@ -197,6 +210,8 @@ class JarvisApplication:
             security=security,
             bus=bus,
             personality=personality_services.personality,
+            ambient_buffer=ambient_buffer,
+            circumstance_engine=circumstance_engine,
         )
         ipc_bridge = register_companion_ipc_service(
             kernel,
@@ -237,6 +252,8 @@ class JarvisApplication:
             personality=personality_services.personality,
             interruption=speech.interruption,
             voice_pipeline=voice_pipeline,
+            ambient_buffer=ambient_buffer,
+            circumstance_engine=circumstance_engine,
         )
 
         return cls(
@@ -246,8 +263,10 @@ class JarvisApplication:
             bus=bus,
             security=security,
             personality_services=personality_services,
+            circumstance_engine=circumstance_engine,
             agents=agents,
             wake_detector=wake_detector,
+            ambient_buffer=ambient_buffer,
             speech=speech,
             voice_pipeline=voice_pipeline,
             ipc_bridge=ipc_bridge,

@@ -29,10 +29,14 @@ from jarvis_contracts import (
 from backend.agents import AgentRuntime
 from backend.bus import BusEvent, EventBus, StreamChannel
 from backend.kernel import JarvisKernel, ServiceDescriptor
-from backend.orchestrator import PersonalityEngine
+from backend.orchestrator import PersonalityEngine, ProactiveCircumstanceEngine
 from backend.security import SecurityRuntime
 from backend.storage import StorageContainer
-from backend.voice import VoiceInterruptionController, VoicePipelineCoordinator
+from backend.voice import (
+    AmbientAudioRingBuffer,
+    VoiceInterruptionController,
+    VoicePipelineCoordinator,
+)
 
 from .models import (
     AgentMatrixRow,
@@ -278,6 +282,8 @@ class CommandDeckGateway:
         personality: PersonalityEngine | None = None,
         interruption: VoiceInterruptionController | None = None,
         voice_pipeline: VoicePipelineCoordinator | None = None,
+        ambient_buffer: AmbientAudioRingBuffer | None = None,
+        circumstance_engine: ProactiveCircumstanceEngine | None = None,
     ) -> None:
         self._kernel = kernel
         self._storage = storage
@@ -287,6 +293,8 @@ class CommandDeckGateway:
         self._personality = personality
         self._interruption = interruption
         self._voice_pipeline = voice_pipeline
+        self._ambient_buffer = ambient_buffer
+        self._circumstance_engine = circumstance_engine
 
         self.hub = DeckTelemetryHub(bus)
         self._visual_state = DeckVisualState()
@@ -342,6 +350,11 @@ class CommandDeckGateway:
                 self._situational.ambient_window_seconds = max(
                     15, min(60, int(saved_ambient["window_seconds"]))
                 )
+        if self._ambient_buffer is not None:
+            self._ambient_buffer.configure(
+                enabled=self._situational.ambient_buffer_enabled,
+                window_seconds=self._situational.ambient_window_seconds,
+            )
 
         active_layout_id = await self._storage.settings.get_setting("deck.active_layout_id")
         if active_layout_id:
@@ -465,6 +478,15 @@ class CommandDeckGateway:
             )
             for ev in recent_audits[:6]
         ]
+
+        if self._circumstance_engine is not None and self._circumstance_engine.latest_assessment is not None:
+            latest = self._circumstance_engine.latest_assessment
+            if latest.assessed_at >= self._situational.updated_at:
+                self._situational.posture = CircumstancePosture(latest.posture.value)
+                self._situational.proactive_brief = latest.proactive_brief
+                self._situational.stimulus_energy = latest.stimulus_energy
+                self._situational.stimulus_source = "circumstance_engine"
+                self._situational.updated_at = latest.assessed_at
 
         pending_payloads = [p.model_dump(mode="json") for p in pending_approvals[:5]]
         return DeckTelemetryFrame(
@@ -630,6 +652,11 @@ class CommandDeckGateway:
                 win_sec = int(payload.get("window_seconds", self._situational.ambient_window_seconds))
                 self._situational.ambient_buffer_enabled = enabled
                 self._situational.ambient_window_seconds = max(15, min(60, win_sec))
+                if self._ambient_buffer is not None:
+                    self._ambient_buffer.configure(
+                        enabled=self._situational.ambient_buffer_enabled,
+                        window_seconds=self._situational.ambient_window_seconds,
+                    )
                 await self._storage.settings.set_setting(
                     "situational.ambient_buffer",
                     {
@@ -965,6 +992,8 @@ def register_interface_gateway_service(
     personality: PersonalityEngine | None = None,
     interruption: VoiceInterruptionController | None = None,
     voice_pipeline: VoicePipelineCoordinator | None = None,
+    ambient_buffer: AmbientAudioRingBuffer | None = None,
+    circumstance_engine: ProactiveCircumstanceEngine | None = None,
 ) -> CommandDeckGateway:
     """Wires CommandDeckGateway into JarvisKernel at Layer 6 (INTERFACE)."""
     gateway = CommandDeckGateway(
@@ -976,6 +1005,8 @@ def register_interface_gateway_service(
         personality=personality,
         interruption=interruption,
         voice_pipeline=voice_pipeline,
+        ambient_buffer=ambient_buffer,
+        circumstance_engine=circumstance_engine,
     )
     deps = ["storage_database", "event_bus", "security_runtime"]
     if agents is not None:

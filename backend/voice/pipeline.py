@@ -23,9 +23,18 @@ from jarvis_contracts import (
 from backend.agents import AgentRuntime, AgentTaskResult
 from backend.bus import BusEvent, EventBus, StreamChannel
 from backend.commands import MacroMatch, VoiceMacroMatcher
-from backend.orchestrator import ConversationEngine, PersonalityEngine
+from backend.orchestrator import (
+    CircumstanceAssessment,
+    ConversationEngine,
+    DesktopContextSignal,
+    PersonalityEngine,
+    ProactiveCircumstanceEngine,
+    SituationalSnapshot,
+    UpcomingMeetingSignal,
+)
 from backend.security import SecurityRuntime
 
+from .ambient_buffer import AmbientAudioRingBuffer
 from .interrupt import AudioSinkCallback, VoiceInterruptionController
 from .models import AudioFrame, WakeWordDetection
 from .stt import StreamingSTTService, TranscriptChunk
@@ -34,6 +43,11 @@ from .wake_word import MultiWakeWordDetector
 
 _WAKE_PREFIX_RE = re.compile(
     r"^\s*(?:hey[\s,]+jarvis|jarvis|hey[\s,]+j|j)(?:[\s,.;:!?-]+|$)",
+    re.IGNORECASE,
+)
+
+_SITUATIONAL_ACK_RE = re.compile(
+    r"^(?:okay|ok|alright|got\s+it|handle\s+(?:it|that|this)|on\s+it|did\s+you\s+hear\s+that|you\s+hear\s+that|help\s+me\s+with\s+that)?$",
     re.IGNORECASE,
 )
 
@@ -93,12 +107,15 @@ class VoiceTurnOutcome(BaseModel):
     ack_latency_ms: float = 0.0
     total_latency_ms: float = 0.0
     speech_result: SpeechSynthesisResult | None = None
+    ambient_context: str | None = None
+    circumstance_posture: str | None = None
+    staged_actions: list[dict[str, Any]] = Field(default_factory=list)
     data: dict[str, Any] = Field(default_factory=dict)
     completed_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 class VoicePipelineCoordinator:
-    """End-to-end Layer 5 voice loop: Wake -> STT -> Macro/Agent/Conversation -> Streaming TTS."""
+    """End-to-end Layer 5 voice loop with RAM-only pre-wake situational awareness."""
 
     def __init__(
         self,
@@ -112,6 +129,8 @@ class VoicePipelineCoordinator:
         personality: PersonalityEngine | None = None,
         conversation: ConversationEngine | None = None,
         macro_matcher: VoiceMacroMatcher | None = None,
+        ambient_buffer: AmbientAudioRingBuffer | None = None,
+        circumstance_engine: ProactiveCircumstanceEngine | None = None,
     ) -> None:
         self._wake = wake_detector
         self._stt = stt
@@ -122,7 +141,11 @@ class VoicePipelineCoordinator:
         self._personality = personality
         self._conversation = conversation
         self._macros = macro_matcher or VoiceMacroMatcher.from_yaml()
+        self._ambient_buffer = ambient_buffer
+        self._circumstance = circumstance_engine
 
+        self._desktop_context = DesktopContextSignal()
+        self._upcoming_meetings: list[UpcomingMeetingSignal] = []
         self._state = VoicePipelineState.IDLE_LISTENING
         self._active_conversation_id: UUID | None = None
         self._ack_latencies_ms: list[float] = []
@@ -136,6 +159,17 @@ class VoicePipelineCoordinator:
     def ack_latencies_ms(self) -> list[float]:
         return list(self._ack_latencies_ms)
 
+    def update_live_context(
+        self,
+        *,
+        desktop: DesktopContextSignal | None = None,
+        upcoming_meetings: list[UpcomingMeetingSignal] | None = None,
+    ) -> None:
+        if desktop is not None:
+            self._desktop_context = desktop
+        if upcoming_meetings is not None:
+            self._upcoming_meetings = list(upcoming_meetings)
+
     async def start(self) -> None:
         self._started = True
 
@@ -143,6 +177,8 @@ class VoicePipelineCoordinator:
         if self._interruption.is_speaking:
             await self._interruption.interrupt(InterruptSource.UI_BUTTON)
         self._stt.reset_buffer()
+        if self._ambient_buffer is not None:
+            self._ambient_buffer.purge("pipeline_stop")
         self._state = VoicePipelineState.IDLE_LISTENING
         self._started = False
 
@@ -160,6 +196,58 @@ class VoicePipelineCoordinator:
     def _strip_wake_prefix(text: str) -> str:
         return _WAKE_PREFIX_RE.sub("", text.strip()).strip()
 
+    async def _stage_airlock_proposals(
+        self, assessment: CircumstanceAssessment
+    ) -> list[UUID]:
+        created_ids: list[UUID] = []
+        for proposal in assessment.staged_actions:
+            if proposal.requires_approval and proposal.approval_category is not None:
+                apv = await self._security.approvals.request_approval(
+                    category=proposal.approval_category,
+                    requesting_agent=proposal.target_agent,
+                    command_id=proposal.command_id,
+                    summary=proposal.title,
+                    exact_action_preview={
+                        "action_id": proposal.action_id,
+                        "description": proposal.description,
+                        **proposal.payload,
+                    },
+                    idempotency_key=f"situational:{proposal.action_id}",
+                    lockdown_blocks_elevated=self._security.lockdown.state.elevated_approvals_blocked,
+                )
+                created_ids.append(apv.approval_id)
+        return created_ids
+
+    async def evaluate_proactive_circumstance(
+        self,
+        snapshot: SituationalSnapshot,
+        *,
+        explicit_wake: bool = False,
+        speak_response: bool = True,
+        audio_sink: AudioSinkCallback | None = None,
+    ) -> tuple[CircumstanceAssessment, list[UUID], SpeechSynthesisResult | None]:
+        if self._circumstance is None:
+            raise RuntimeError("ProactiveCircumstanceEngine is not wired.")
+
+        assessment = await self._circumstance.assess(
+            snapshot, explicit_wake=explicit_wake, publish=True
+        )
+        approval_ids = await self._stage_airlock_proposals(assessment)
+
+        should_speak = (
+            speak_response
+            and assessment.interjection.delivery_channel == "voice_and_hud"
+            and not assessment.auto_quiet_hud_only
+            and self._current_mode() != ConversationMode.QUIET
+        )
+        speech_res = await self._maybe_speak(
+            assessment.proactive_brief,
+            speak_response=should_speak,
+            audio_sink=audio_sink,
+        )
+        self._state = VoicePipelineState.IDLE_LISTENING
+        return assessment, approval_ids, speech_res
+
     async def process_audio_frame(
         self,
         frame: AudioFrame,
@@ -167,7 +255,10 @@ class VoicePipelineCoordinator:
         speak_response: bool = True,
         audio_sink: AudioSinkCallback | None = None,
     ) -> VoiceTurnOutcome | None:
-        """Processes one PCM frame through wake detection, STT endpointing, and execution."""
+        if self._ambient_buffer is not None and self._security.lockdown.is_active:
+            if self._ambient_buffer.frame_count > 0:
+                self._ambient_buffer.purge("emergency_lockdown")
+
         detection: WakeWordDetection | None = await self._wake.process_frame(frame)
 
         if detection is not None and detection.triggered_barge_in:
@@ -186,8 +277,62 @@ class VoicePipelineCoordinator:
                 audio_sink=audio_sink,
             )
 
-        if detection is not None and frame.transcript_hint:
-            inline_cmd = self._strip_wake_prefix(frame.transcript_hint)
+        if detection is not None:
+            t_wake = time.perf_counter()
+            ambient_transcript = ""
+            ambient_dur = 0.0
+            if (
+                self._ambient_buffer is not None
+                and self._ambient_buffer.enabled
+                and self._ambient_buffer.frame_count > 0
+                and not self._security.lockdown.is_active
+            ):
+                amb = await self._ambient_buffer.transcribe_recent(self._stt._provider)
+                ambient_transcript = amb.transcript
+                ambient_dur = amb.duration_seconds
+                self._ambient_buffer.purge("consumed_on_wake")
+
+            inline_cmd = self._strip_wake_prefix(frame.transcript_hint or "")
+
+            if (
+                ambient_transcript
+                and self._circumstance is not None
+                and _SITUATIONAL_ACK_RE.match(inline_cmd)
+            ):
+                self._stt.reset_buffer()
+                snap = SituationalSnapshot(
+                    ambient_transcript=ambient_transcript,
+                    ambient_duration_sec=ambient_dur,
+                    user_utterance=inline_cmd or detection.trigger.value,
+                    desktop=self._desktop_context,
+                    upcoming_meetings=list(self._upcoming_meetings),
+                )
+                assessment, approval_ids, speech_res = await self.evaluate_proactive_circumstance(
+                    snap,
+                    explicit_wake=True,
+                    speak_response=speak_response,
+                    audio_sink=audio_sink,
+                )
+                ack_ms = round((time.perf_counter() - t_wake) * 1000.0, 2)
+                self._ack_latencies_ms.append(ack_ms)
+                return VoiceTurnOutcome(
+                    transcript=inline_cmd or detection.trigger.value,
+                    wake_trigger=detection.trigger,
+                    delegated_agent=AgentDomain.ORCHESTRATOR,
+                    response_text=assessment.proactive_brief,
+                    silent_action=assessment.auto_quiet_hud_only,
+                    requires_approval=len(approval_ids) > 0,
+                    approval_id=approval_ids[0] if approval_ids else None,
+                    mode_after_turn=self._current_mode(),
+                    ack_latency_ms=ack_ms,
+                    total_latency_ms=round((time.perf_counter() - t_wake) * 1000.0, 2),
+                    speech_result=speech_res,
+                    ambient_context=ambient_transcript,
+                    circumstance_posture=assessment.posture.value,
+                    staged_actions=[s.model_dump(mode="json") for s in assessment.staged_actions],
+                    data={"assessment": assessment.model_dump(mode="json")},
+                )
+
             if inline_cmd:
                 self._stt.reset_buffer()
                 return await self.handle_utterance(
@@ -195,9 +340,20 @@ class VoicePipelineCoordinator:
                     wake_trigger=detection.trigger,
                     speak_response=speak_response,
                     audio_sink=audio_sink,
+                    ambient_context=ambient_transcript or None,
                 )
+
             self._state = VoicePipelineState.CAPTURING_COMMAND
             self._stt.reset_buffer()
+            return None
+
+        if (
+            self._state == VoicePipelineState.IDLE_LISTENING
+            and not self._wake.is_in_active_window
+            and self._ambient_buffer is not None
+            and not self._security.lockdown.is_active
+        ):
+            self._ambient_buffer.push_frame(frame)
             return None
 
         if self._state == VoicePipelineState.CAPTURING_COMMAND or self._wake.is_in_active_window:
@@ -207,7 +363,7 @@ class VoicePipelineCoordinator:
                 self._state = VoicePipelineState.IDLE_LISTENING
                 return await self.handle_utterance(
                     chunk.text,
-                    wake_trigger=detection.trigger if detection else None,
+                    wake_trigger=None,
                     speak_response=speak_response,
                     audio_sink=audio_sink,
                 )
@@ -222,8 +378,8 @@ class VoicePipelineCoordinator:
         speak_response: bool = True,
         audio_sink: AudioSinkCallback | None = None,
         conversation_id: UUID | None = None,
+        ambient_context: str | None = None,
     ) -> VoiceTurnOutcome:
-        """Executes a transcribed voice utterance through Macros -> Agents -> Conversation -> TTS."""
         t_start = time.perf_counter()
         self._state = VoicePipelineState.PROCESSING
         self._wake.mark_conversation_active()
@@ -257,6 +413,7 @@ class VoicePipelineCoordinator:
                     ack_latency_ms=ack_ms,
                     total_latency_ms=round((time.perf_counter() - t_start) * 1000.0, 2),
                     speech_result=speech_res,
+                    ambient_context=ambient_context,
                     data={"mode": target_mode.value},
                 )
 
@@ -268,6 +425,7 @@ class VoicePipelineCoordinator:
                 wake_trigger=wake_trigger,
                 speak_response=speak_response,
                 audio_sink=audio_sink,
+                ambient_context=ambient_context,
             )
 
         ack_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
@@ -276,20 +434,18 @@ class VoicePipelineCoordinator:
         task = await self._agents.submit_task(
             owner_agent=AgentDomain.ORCHESTRATOR,
             request_text=cleaned,
-            payload={"auto_delegate": True},
+            payload={
+                "auto_delegate": True,
+                **({"ambient_context": ambient_context} if ambient_context else {}),
+            },
         )
         agent_res: AgentTaskResult = await self._agents.execute_task(task.task_id)
 
         response_text = agent_res.summary
         delegated_str = (agent_res.data.get("intent") or {}).get("target_agent")
-        delegated_domain = (
-            AgentDomain(delegated_str) if delegated_str else AgentDomain.ORCHESTRATOR
-        )
+        delegated_domain = AgentDomain(delegated_str) if delegated_str else AgentDomain.ORCHESTRATOR
 
-        if (
-            delegated_domain == AgentDomain.ORCHESTRATOR
-            and self._conversation is not None
-        ):
+        if delegated_domain == AgentDomain.ORCHESTRATOR and self._conversation is not None:
             conv_id = conversation_id or self._active_conversation_id
             if conv_id is None:
                 conv = await self._conversation.start_conversation(title="Voice Session")
@@ -321,6 +477,7 @@ class VoicePipelineCoordinator:
             ack_latency_ms=ack_ms,
             total_latency_ms=round((time.perf_counter() - t_start) * 1000.0, 2),
             speech_result=speech_res,
+            ambient_context=ambient_context,
             data=agent_res.data,
         )
 
@@ -332,12 +489,15 @@ class VoicePipelineCoordinator:
         wake_trigger: WakeWordTrigger | None,
         speak_response: bool,
         audio_sink: AudioSinkCallback | None,
+        ambient_context: str | None = None,
     ) -> VoiceTurnOutcome:
         cmd = match.entry.definition
         cmd_id = cmd.command_id
 
         if cmd_id == "macro.stand_down":
             rec = await self._interruption.trigger_stand_down()
+            if self._ambient_buffer is not None:
+                self._ambient_buffer.purge("stand_down_macro")
             ack_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
             self._ack_latencies_ms.append(ack_ms)
             self._state = VoicePipelineState.IDLE_LISTENING
@@ -383,6 +543,7 @@ class VoicePipelineCoordinator:
                 ack_latency_ms=ack_ms,
                 total_latency_ms=round((time.perf_counter() - t_start) * 1000.0, 2),
                 speech_result=speech_res,
+                ambient_context=ambient_context,
                 data={"slots": match.slots, "approval_category": cmd.approval_category.value},
             )
 
@@ -461,6 +622,7 @@ class VoicePipelineCoordinator:
             ack_latency_ms=ack_ms,
             total_latency_ms=round((time.perf_counter() - t_start) * 1000.0, 2),
             speech_result=speech_res,
+            ambient_context=ambient_context,
             data={"slots": match.slots, "agent_data": agent_res.data},
         )
 
@@ -469,9 +631,7 @@ class VoicePipelineCoordinator:
         if cmd_id == "macro.change_colour":
             raw = slots.get("colour", "cyan").strip().lower()
             hex_val = (
-                raw
-                if raw.startswith("#") and len(raw) == 7
-                else _COLOUR_HEX_MAP.get(raw, "#00D4FF")
+                raw if raw.startswith("#") and len(raw) == 7 else _COLOUR_HEX_MAP.get(raw, "#00D4FF")
             )
             return {"action": "set_theme", "accent_hex": hex_val}
         if cmd_id == "macro.night_dim":
@@ -543,5 +703,7 @@ class VoicePipelineCoordinator:
         return (
             True,
             f"VoicePipelineCoordinator active (state={self._state.value}, "
-            f"macros={len(self._macros.list_macros())}, avg_ack_ms={avg_ack}).",
+            f"macros={len(self._macros.list_macros())}, "
+            f"ambient_enabled={bool(self._ambient_buffer and self._ambient_buffer.enabled)}, "
+            f"avg_ack_ms={avg_ack}).",
         )

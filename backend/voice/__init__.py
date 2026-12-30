@@ -16,10 +16,19 @@ from backend.agents import AgentRuntime
 from backend.bus import EventBus
 from backend.commands import VoiceMacroMatcher
 from backend.kernel import JarvisKernel, ServiceDescriptor
-from backend.orchestrator import ConversationEngine, PersonalityEngine
+from backend.orchestrator import (
+    ConversationEngine,
+    PersonalityEngine,
+    ProactiveCircumstanceEngine,
+)
 from backend.security import SecurityRuntime
 from backend.storage import StorageContainer
 
+from .ambient_buffer import (
+    AmbientAudioRingBuffer,
+    AmbientContextResult,
+    register_ambient_buffer_service,
+)
 from .interrupt import AudioSinkCallback, InterruptionRecord, VoiceInterruptionController
 from .models import (
     AudioDeviceInfo,
@@ -190,6 +199,8 @@ def register_voice_pipeline_service(
     personality: PersonalityEngine | None = None,
     conversation: ConversationEngine | None = None,
     macro_matcher: VoiceMacroMatcher | None = None,
+    ambient_buffer: AmbientAudioRingBuffer | None = None,
+    circumstance_engine: ProactiveCircumstanceEngine | None = None,
 ) -> VoicePipelineCoordinator:
     """Wires end-to-end VoicePipelineCoordinator into JarvisKernel at Layer 5 (INTEGRATIONS)."""
     coordinator = VoicePipelineCoordinator(
@@ -202,6 +213,8 @@ def register_voice_pipeline_service(
         personality=personality,
         conversation=conversation,
         macro_matcher=macro_matcher,
+        ambient_buffer=ambient_buffer,
+        circumstance_engine=circumstance_engine,
     )
     kernel.register_service(
         ServiceDescriptor(
@@ -225,6 +238,8 @@ def register_voice_pipeline_service(
 
 
 __all__ = [
+    "AmbientAudioRingBuffer",
+    "AmbientContextResult",
     "AudioDeviceInfo",
     "AudioDeviceKind",
     "AudioFrame",
@@ -257,6 +272,7 @@ __all__ = [
     "WakeWordScore",
     "WakeWordScorer",
     "compute_pcm16_features",
+    "register_ambient_buffer_service",
     "register_speech_services",
     "register_voice_pipeline_service",
     "register_wake_word_service",

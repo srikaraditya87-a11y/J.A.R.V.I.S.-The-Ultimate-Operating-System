@@ -16,6 +16,17 @@ from backend.kernel import JarvisKernel, ServiceDescriptor
 from backend.security import SecurityRuntime
 from backend.storage import StorageContainer
 
+from .circumstance import (
+    CircumstanceAssessment,
+    DesktopContextSignal,
+    ProactiveCircumstanceEngine,
+    ProactiveInterjectionDecision,
+    SituationalPosture,
+    SituationalSnapshot,
+    StagedActionProposal,
+    UpcomingMeetingSignal,
+    register_circumstance_service,
+)
 from .context import (
     ContextBundle,
     ContextManager,
@@ -226,12 +237,14 @@ def register_conversation_services(
 __all__ = [
     "AttemptRecord",
     "BaseModelProvider",
+    "CircumstanceAssessment",
     "ContextBundle",
     "ContextManager",
     "ConversationCoreServices",
     "ConversationEngine",
     "ConversationTurnResult",
     "DEFAULT_PHRASE_ENTRIES",
+    "DesktopContextSignal",
     "DynamicModelRouter",
     "EARLY_PROFILE_BASELINE",
     "ExternalContextInput",
@@ -251,6 +264,8 @@ __all__ = [
     "PhraseEntry",
     "PhraseLibrary",
     "ProactiveCalloutResult",
+    "ProactiveCircumstanceEngine",
+    "ProactiveInterjectionDecision",
     "ProviderCompletion",
     "ProviderError",
     "ProviderLocality",
@@ -258,7 +273,12 @@ __all__ = [
     "ResolvedReference",
     "RouterConfig",
     "SanitisedExternalContext",
+    "SituationalPosture",
+    "SituationalSnapshot",
+    "StagedActionProposal",
     "ToneWellbeingAnalyser",
+    "UpcomingMeetingSignal",
+    "register_circumstance_service",
     "register_conversation_services",
     "register_model_router_service",
     "register_personality_services",
