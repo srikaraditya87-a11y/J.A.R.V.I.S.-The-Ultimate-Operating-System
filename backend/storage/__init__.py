@@ -13,6 +13,12 @@ from jarvis_contracts import KernelLayer
 from backend.kernel import JarvisKernel, ServiceDescriptor
 
 from .agent_repo import AgentRegistrationRecord, AgentRegistryRepository
+from .conversation_repo import (
+    ContextQueryRepository,
+    ConversationRecord,
+    ConversationRepository,
+    MessageRecord,
+)
 from .crypto import CredentialVault, VaultRecordMeta, VaultSecurityError
 from .database import DatabaseManager
 from .migrations import SchemaMigrationManager
@@ -40,6 +46,8 @@ class StorageContainer:
     settings: SettingsRepository
     agents: AgentRegistryRepository
     model_executions: ModelExecutionRepository
+    conversations: ConversationRepository
+    context_queries: ContextQueryRepository
 
 
 def register_storage_services(
@@ -94,6 +102,8 @@ def register_storage_services(
         settings=SettingsRepository(db),
         agents=AgentRegistryRepository(db),
         model_executions=ModelExecutionRepository(db),
+        conversations=ConversationRepository(db),
+        context_queries=ContextQueryRepository(db, vault),
     )
 
 
@@ -103,11 +113,15 @@ __all__ = [
     "ApprovalRepository",
     "AuditRepository",
     "CORE_TABLES",
+    "ContextQueryRepository",
+    "ConversationRecord",
+    "ConversationRepository",
     "CredentialVault",
     "DatabaseManager",
     "EMBEDDING_DIMENSION",
     "LocalVectorStore",
     "MemoryRepository",
+    "MessageRecord",
     "ModelExecutionEntry",
     "ModelExecutionRepository",
     "SchemaMigrationManager",
