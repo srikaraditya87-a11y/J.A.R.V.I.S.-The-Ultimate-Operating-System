@@ -92,6 +92,14 @@ class RecentActivityItem(BaseModel):
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
+class OrchestratorStepItem(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    step_name: str
+    status: str  # "completed" | "running" | "pending"
+    duration_ms: float | None = None
+
+
 class SituationalState(BaseModel):
     posture: CircumstancePosture = CircumstancePosture.RELAXED_IDLE
     ambient_buffer_enabled: bool = True
@@ -135,9 +143,11 @@ class DeckTelemetryFrame(BaseModel):
     host_vitals: dict[str, Any] = Field(default_factory=dict)
     active_tasks_count: int = 0
     pending_approvals_count: int = 0
+    pending_approvals: list[dict[str, Any]] = Field(default_factory=list)
     registered_agents_count: int = 0
     active_agents_count: int = 0
     agents_matrix: list[AgentMatrixRow] = Field(default_factory=list)
+    orchestrator_steps: list[OrchestratorStepItem] = Field(default_factory=list)
     recent_activity: list[RecentActivityItem] = Field(default_factory=list)
     feed_widgets: list[FeedWidgetStatus] = Field(default_factory=list)
 

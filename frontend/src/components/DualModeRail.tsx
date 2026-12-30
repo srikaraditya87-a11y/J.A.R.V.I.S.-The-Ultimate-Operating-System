@@ -54,9 +54,9 @@ export function DualModeRail({
           onHoverRevealChange(false);
         }
       }}
-      className={`fixed top-20 bottom-16 left-4 z-20 flex flex-col rounded-2xl border border-cyan-400/20 bg-[#050A14]/80 backdrop-blur-xl transition-all duration-300 ${
-        expanded ? "w-60 p-3.5" : "w-16 items-center py-4"
-      }`}
+      className={`fixed top-20 left-4 z-20 flex flex-col rounded-2xl border border-cyan-400/20 bg-[#050A14]/80 backdrop-blur-xl transition-all duration-300 ${
+        deckMode === "command_deck" ? "bottom-56" : "bottom-16"
+      } ${expanded ? "w-60 p-3.5" : "w-16 items-center py-4"}`}
     >
       {!expanded ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-6">

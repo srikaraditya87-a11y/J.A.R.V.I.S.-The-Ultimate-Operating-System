@@ -78,11 +78,37 @@ export interface DeckTelemetryFrame {
   };
   active_tasks_count: number;
   pending_approvals_count: number;
+  pending_approvals: PendingApprovalDetail[];
   registered_agents_count: number;
   active_agents_count: number;
   agents_matrix: AgentMatrixRow[];
+  orchestrator_steps: OrchestratorStepItem[];
   recent_activity: RecentActivityItem[];
   feed_widgets: FeedWidgetStatus[];
+}
+
+export interface OrchestratorStepItem {
+  step_name: string;
+  status: "completed" | "running" | "pending";
+  duration_ms: number | null;
+}
+
+export interface PendingApprovalDetail {
+  approval_id: string;
+  category: string;
+  requesting_agent: string;
+  command_id: string;
+  summary: string;
+  exact_action_preview: Record<string, unknown>;
+  status: string;
+  requested_at: string;
+}
+
+export interface ChatEntry {
+  id: string;
+  role: "user" | "jarvis";
+  text: string;
+  timestamp: string;
 }
 
 export interface AutoSurfacePayload {

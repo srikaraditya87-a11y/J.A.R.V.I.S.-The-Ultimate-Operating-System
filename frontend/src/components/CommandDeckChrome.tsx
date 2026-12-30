@@ -4,15 +4,19 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import type {
   AutoSurfacePayload,
   CenterpieceView,
+  ChatEntry,
   DeckMode,
   DeckTelemetryFrame,
 } from "../lib/deckTypes";
 import { LocalDeckSocketClient, postDeckCommand } from "../lib/wsClient";
+import { AgentMatrixPanel } from "./AgentMatrixPanel";
 import { BottomStatusStrip } from "./BottomStatusStrip";
+import { CommandDeckDock } from "./CommandDeckDock";
 import { DualModeRail } from "./DualModeRail";
 import { EarthGlobeCanvas } from "./EarthGlobeCanvas";
 import { NeuralNetworkCanvas, type StimulusPulseSignal } from "./NeuralNetworkCanvas";
 import { OrbitalTelemetryCards } from "./OrbitalTelemetryCards";
+import { SecurityAirlockCard } from "./SecurityAirlockCard";
 import { TopStatusCapsule } from "./TopStatusCapsule";
 
 async function invokeTauriSurface(reason: string): Promise<void> {
@@ -25,7 +29,7 @@ async function invokeTauriSurface(reason: string): Promise<void> {
     try {
       await win.__TAURI__.core.invoke("surface_command_deck", { reason });
     } catch {
-      // Running in standalone browser rather than Tauri desktop shell
+      // Standalone browser mode
     }
   }
 }
@@ -38,6 +42,8 @@ export function CommandDeckChrome() {
   const [micReactive, setMicReactive] = useState(false);
   const [loadHistory, setLoadHistory] = useState<number[]>([]);
   const [localCenterpiece, setLocalCenterpiece] = useState<CenterpieceView>("neural_network");
+  const [chatHistory, setChatHistory] = useState<ChatEntry[]>([]);
+  const [traceLines, setTraceLines] = useState<string[]>([]);
   const [pulseSignal, setPulseSignal] = useState<StimulusPulseSignal>({
     seq: 0,
     strength: 0.2,
@@ -70,11 +76,27 @@ export function CommandDeckChrome() {
       },
       onAutoSurface: (ev: AutoSurfacePayload) => {
         fireStimulus(Math.max(0.9, ev.stimulus_energy), true);
+        setTraceLines((prev) => [...prev.slice(-19), `[surface] ${ev.reason} (${ev.trigger})`]);
         void invokeTauriSurface(ev.reason);
       },
-      onBusEvent: (channel) => {
+      onBusEvent: (channel, payload) => {
+        const evType = typeof payload.event_type === "string" ? payload.event_type : channel;
+        setTraceLines((prev) => [...prev.slice(-19), `[${channel}] ${evType}`]);
         if (channel === "voice_events" || channel === "task_lifecycle") {
           fireStimulus(0.55, false);
+        }
+      },
+      onCommandAck: (ack) => {
+        if (ack.command_type === "submit_utterance" && typeof ack.message === "string") {
+          setChatHistory((prev) => [
+            ...prev.slice(-19),
+            {
+              id: `jarvis_${Date.now()}`,
+              role: "jarvis",
+              text: ack.message as string,
+              timestamp: new Date().toISOString(),
+            },
+          ]);
         }
       },
       onLatencySample: (ms) => setWsLatencyMs(ms),
@@ -115,10 +137,42 @@ export function CommandDeckChrome() {
     }
   }
 
+  function submitUtterance(text: string) {
+    fireStimulus(0.96, true);
+    setChatHistory((prev) => [
+      ...prev.slice(-19),
+      { id: `user_${Date.now()}`, role: "user", text, timestamp: new Date().toISOString() },
+    ]);
+    void dispatchCommand("submit_utterance", { text, speak_response: false });
+  }
+
   function switchCenterpiece(nextView: CenterpieceView) {
     setLocalCenterpiece(nextView);
     fireStimulus(0.65, true);
     void dispatchCommand("set_centerpiece", { centerpiece: nextView });
+  }
+
+  function handleQuickTool(toolId: string) {
+    fireStimulus(0.55, true);
+    if (toolId === "globe") {
+      switchCenterpiece(localCenterpiece === "earth_globe" ? "neural_network" : "earth_globe");
+      return;
+    }
+    const toolUtterances: Record<string, string> = {
+      screenshot: "Take a screenshot",
+      timer: "Set a 5 minute focus timer",
+      notes: "List my saved ideas",
+      calculator: "Open calculator",
+      search: "Run a full diagnostics check",
+    };
+    if (toolUtterances[toolId]) {
+      submitUtterance(toolUtterances[toolId]);
+    }
+  }
+
+  function handleDecideApproval(approvalId: string, approve: boolean) {
+    fireStimulus(approve ? 0.85 : 0.35, approve);
+    void dispatchCommand("decide_approval", { approval_id: approvalId, approve });
   }
 
   const visual = telemetry?.visual_state;
@@ -126,8 +180,8 @@ export function CommandDeckChrome() {
   const accentHex = visual?.accent_hex ?? "#00D4FF";
   const deckMode: DeckMode = visual?.deck_mode ?? "focus_neural";
   const activeCenterpiece: CenterpieceView = visual?.centerpiece ?? localCenterpiece;
-  const topAgents = (telemetry?.agents_matrix ?? []).slice(0, 5);
-  const recent = (telemetry?.recent_activity ?? []).slice(0, 4);
+  const pendingApprovals = telemetry?.pending_approvals ?? [];
+  const firstApproval = pendingApprovals[0] ?? null;
 
   return (
     <main
@@ -141,7 +195,7 @@ export function CommandDeckChrome() {
       }}
       className="relative h-screen w-screen overflow-hidden bg-black text-slate-100 font-mono select-none"
     >
-      {/* Dual 3D Centerpiece: Living Vibrating Neural Network (6.2) <-> Holographic Earth Globe (6.3) */}
+      {/* Dual 3D Centerpiece */}
       {activeCenterpiece === "earth_globe" ? (
         <EarthGlobeCanvas
           accentHex={accentHex}
@@ -172,7 +226,6 @@ export function CommandDeckChrome() {
         }}
       />
 
-      {/* Floating Orbital Telemetry Cards (shown in 3D Globe view) */}
       {activeCenterpiece === "earth_globe" && (
         <OrbitalTelemetryCards
           telemetry={telemetry}
@@ -203,8 +256,12 @@ export function CommandDeckChrome() {
         }}
       />
 
-      {/* Floating Stage Switcher Pill (Neural Core <-> 3D Globe) */}
-      <div className="fixed bottom-16 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full border border-cyan-400/20 bg-[#050A14]/80 p-1 text-[10px] tracking-widest uppercase backdrop-blur-xl">
+      {/* Stage Switcher Pill (Neural Core <-> 3D Globe) */}
+      <div
+        className={`fixed left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full border border-cyan-400/20 bg-[#050A14]/80 p-1 text-[10px] tracking-widest uppercase backdrop-blur-xl transition-all ${
+          deckMode === "command_deck" ? "bottom-56" : "bottom-16"
+        }`}
+      >
         <button
           type="button"
           onClick={() => switchCenterpiece("neural_network")}
@@ -237,9 +294,7 @@ export function CommandDeckChrome() {
         accentHex={accentHex}
         manualLayoutLocked={visual?.manual_layout_locked ?? false}
         onSelectWorkspace={(slug) => {
-          if (slug === "globe_3d") {
-            setLocalCenterpiece("earth_globe");
-          }
+          if (slug === "globe_3d") setLocalCenterpiece("earth_globe");
           fireStimulus(0.55, true);
           void dispatchCommand("switch_workspace", { workspace_slug: slug });
         }}
@@ -249,74 +304,46 @@ export function CommandDeckChrome() {
         }}
       />
 
-      {/* Right Glass Column: Agent Matrix (25) + Recent Activity */}
-      <aside className="fixed top-20 right-4 z-20 hidden w-72 flex-col gap-3 xl:flex">
-        <section className="rounded-2xl border border-cyan-400/20 bg-[#050A14]/80 p-3.5 backdrop-blur-xl">
-          <div className="mb-2.5 flex items-center justify-between text-[10px] tracking-[0.2em]">
-            <span className="font-semibold text-slate-200">AGENT MATRIX</span>
-            <span style={{ color: accentHex }}>
-              {telemetry?.active_agents_count ?? 0}/{telemetry?.registered_agents_count || 25} ACTIVE
-            </span>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            {topAgents.map((agent) => (
-              <div
-                key={agent.agent_id}
-                className="flex items-center justify-between rounded-lg border border-white/5 bg-black/50 px-2.5 py-1.5 text-[11px]"
-              >
-                <span className="truncate text-slate-200">
-                  {String(agent.index).padStart(2, "0")} {agent.display_name}
-                </span>
-                <span
-                  className="text-[10px] uppercase tracking-wider"
-                  style={{
-                    color:
-                      agent.status === "EXECUTING"
-                        ? accentHex
-                        : agent.status === "LISTENING"
-                          ? "#FBBF24"
-                          : "#64748B",
-                  }}
-                >
-                  {agent.status}
-                </span>
-              </div>
-            ))}
-          </div>
-        </section>
+      <AgentMatrixPanel
+        agents={telemetry?.agents_matrix ?? []}
+        activeCount={telemetry?.active_agents_count ?? 0}
+        totalCount={telemetry?.registered_agents_count || 25}
+        recentActivity={telemetry?.recent_activity ?? []}
+        accentHex={accentHex}
+        deckMode={deckMode}
+      />
 
-        <section className="rounded-2xl border border-cyan-400/20 bg-[#050A14]/80 p-3.5 backdrop-blur-xl">
-          <p className="mb-2 text-[10px] font-semibold tracking-[0.2em] text-slate-200">
-            RECENT ACTIVITY
-          </p>
-          <div className="flex flex-col gap-1.5 text-[11px] text-slate-300">
-            {recent.length === 0 ? (
-              <p className="text-slate-500">No recent audit activity yet.</p>
-            ) : (
-              recent.map((item) => (
-                <div
-                  key={item.activity_id}
-                  className="truncate rounded border-l-2 border-cyan-400/60 bg-black/45 px-2.5 py-1"
-                >
-                  {item.title}
-                </div>
-              ))
-            )}
+      {/* Full Command Deck 5-Panel Dock OR Floating Focus-Mode Security Airlock */}
+      {deckMode === "command_deck" ? (
+        <CommandDeckDock
+          telemetry={telemetry}
+          accentHex={accentHex}
+          chatHistory={chatHistory}
+          traceLines={traceLines}
+          onSubmitCommand={submitUtterance}
+          onQuickTool={handleQuickTool}
+          onDecideApproval={handleDecideApproval}
+        />
+      ) : (
+        firstApproval && (
+          <div className="fixed bottom-28 left-1/2 z-30 -translate-x-1/2">
+            <SecurityAirlockCard
+              approval={firstApproval}
+              pendingCount={pendingApprovals.length}
+              lockdownActive={telemetry?.lockdown_active ?? false}
+              variant="modal"
+              onDecide={handleDecideApproval}
+            />
           </div>
-        </section>
-      </aside>
+        )
+      )}
 
       <BottomStatusStrip
         telemetry={telemetry}
         accentHex={accentHex}
         wsLatencyMs={wsLatencyMs}
-        onSubmitCommand={(text) => {
-          fireStimulus(0.96, true);
-          void dispatchCommand("submit_utterance", { text, speak_response: false });
-        }}
-        onKeystrokeStimulus={() => {
-          fireStimulus(0.28, false);
-        }}
+        onSubmitCommand={submitUtterance}
+        onKeystrokeStimulus={() => fireStimulus(0.28, false)}
         onToggleLock={() => void dispatchCommand("toggle_layout_lock")}
         onTriggerSilence={() => {
           fireStimulus(0.12, false);
