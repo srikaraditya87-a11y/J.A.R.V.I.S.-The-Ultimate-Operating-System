@@ -1,0 +1,86 @@
+"""Layer 4: 25-Agent Execution Framework, Tool Authorization & 9-State Persistent Task Machine.
+
+Dependency rule: May ONLY import stdlib, third-party libs, jarvis_contracts (Layer 0),
+backend.kernel (Layer 0), backend.storage (Layer 1), backend.bus (Layer 2),
+backend.security (Layer 2), backend.orchestrator (Layer 3), and backend.agents.*
+"""
+
+from __future__ import annotations
+
+from jarvis_contracts import KernelLayer
+
+from backend.bus import EventBus
+from backend.kernel import JarvisKernel, ServiceDescriptor
+from backend.orchestrator import DynamicModelRouter
+from backend.security import SecurityRuntime
+from backend.storage import StorageContainer
+
+from .base import (
+    AgentExecutionContext,
+    AgentTaskResult,
+    AgentToolRegistry,
+    ApprovalRequiredError,
+    BaseAgent,
+    BaseSubagent,
+    RegisteredTool,
+    SubagentResult,
+    ToolAuthorizationError,
+)
+from .runtime import AgentCollaborationError, AgentRegistrationError, AgentRuntime
+from .task_machine import ALLOWED_TRANSITIONS, InvalidTaskTransitionError, TaskStateMachine
+
+
+def register_agent_runtime_service(
+    kernel: JarvisKernel,
+    storage: StorageContainer,
+    bus: EventBus,
+    security: SecurityRuntime,
+    *,
+    router: DynamicModelRouter | None = None,
+    default_timeout_seconds: float = 60.0,
+) -> AgentRuntime:
+    """Wires AgentRuntime into JarvisKernel at Layer 4 (AGENTS)."""
+    runtime = AgentRuntime(
+        storage=storage,
+        bus=bus,
+        security=security,
+        router=router,
+        default_timeout_seconds=default_timeout_seconds,
+    )
+    deps = ["storage_database", "event_bus", "security_runtime"]
+    if router is not None:
+        deps.append("orchestrator_model_router")
+
+    kernel.register_service(
+        ServiceDescriptor(
+            name="agent_runtime",
+            layer=KernelLayer.AGENTS,
+            dependencies=tuple(deps),
+            required=True,
+            description="25-agent execution runtime, tool authorization, collaboration & 9-state task machine.",
+            startup=runtime.start,
+            shutdown=runtime.stop,
+            health_check=runtime.health_check,
+        )
+    )
+    return runtime
+
+
+__all__ = [
+    "ALLOWED_TRANSITIONS",
+    "AgentCollaborationError",
+    "AgentExecutionContext",
+    "AgentRegistrationError",
+    "AgentRuntime",
+    "AgentTaskResult",
+    "AgentToolRegistry",
+    "ApprovalRequiredError",
+    "BaseAgent",
+    "BaseSubagent",
+    "InvalidTaskTransitionError",
+    "RegisteredTool",
+    "SubagentResult",
+    "TaskStateMachine",
+    "ToolAuthorizationError",
+    "register_agent_runtime_service",
+]

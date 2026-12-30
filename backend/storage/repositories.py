@@ -45,6 +45,7 @@ class TaskRepository:
                 state = excluded.state,
                 priority = excluded.priority,
                 progress_pct = excluded.progress_pct,
+                payload_json = excluded.payload_json,
                 result_json = excluded.result_json,
                 error_message = excluded.error_message,
                 updated_at = excluded.updated_at;

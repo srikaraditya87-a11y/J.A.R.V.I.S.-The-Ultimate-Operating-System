@@ -58,10 +58,10 @@ class AgentExecutionRecord(BaseModel):
     execution_id: UUID = Field(default_factory=uuid4)
     task_id: UUID
     agent_id: AgentDomain
-    subagent_id: str | None = None
-    state: TaskState = TaskState.RUNNING
-    input_payload: dict[str, Any] = Field(default_factory=dict)
-    output_payload: dict[str, Any] | None = None
-    error_message: str | None = None
+    model_used: str | None = None
+    routing_profile: ModelRoutingProfile = ModelRoutingProfile.BALANCED
     started_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
-    finished_at: datetime | None = None
+    completed_at: datetime | None = None
+    succeeded: bool = False
+    latency_ms: float = 0.0
+    error_detail: str | None = None
