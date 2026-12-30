@@ -34,8 +34,13 @@ def _http_post_json(
         raise ProviderError(f"Transport error calling {url}: {exc}") from exc
 
 
-def _http_get_ok(url: str, *, timeout: float = 2.0) -> bool:
-    req = urllib_request.Request(url, method="GET")
+def _http_get_ok(
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    timeout: float = 2.0,
+) -> bool:
+    req = urllib_request.Request(url, headers=headers or {}, method="GET")
     try:
         with urllib_request.urlopen(req, timeout=timeout) as resp:
             return 200 <= int(resp.status) < 300
@@ -59,18 +64,43 @@ class BaseModelProvider(ABC):
 
 
 class OllamaProvider(BaseModelProvider):
-    """Local-first adapter communicating with Ollama's /api/chat REST endpoint."""
+    """Adapter for both local Ollama (127.0.0.1:11434) and Ollama Cloud (https://ollama.com)."""
 
     provider_name = "ollama"
     locality = ProviderLocality.LOCAL
 
-    def __init__(self, base_url: str = "http://127.0.0.1:11434") -> None:
+    def __init__(
+        self,
+        base_url: str = "http://127.0.0.1:11434",
+        api_key: str = "",
+        *,
+        provider_name: str = "ollama",
+        locality: ProviderLocality = ProviderLocality.LOCAL,
+    ) -> None:
         self._base_url = base_url.rstrip("/")
+        self._api_key = api_key.strip()
+        self.provider_name = provider_name
+        self.locality = locality
+
+    def _auth_headers(self) -> dict[str, str]:
+        if not self._api_key:
+            return {}
+        return {"Authorization": f"Bearer {self._api_key}"}
 
     async def is_available(self) -> bool:
-        return await asyncio.to_thread(_http_get_ok, f"{self._base_url}/api/tags", timeout=1.5)
+        if self.locality == ProviderLocality.CLOUD:
+            return bool(self._api_key)
+        return await asyncio.to_thread(
+            _http_get_ok,
+            f"{self._base_url}/api/tags",
+            headers=self._auth_headers(),
+            timeout=1.5,
+        )
 
     async def generate(self, spec: ModelSpec, request: ModelRequest) -> ProviderCompletion:
+        if self.locality == ProviderLocality.CLOUD and not self._api_key:
+            raise ProviderError("OLLAMA_API_KEY is required for Ollama Cloud inference.")
+
         payload: dict[str, Any] = {
             "model": spec.model_name,
             "messages": [{"role": m.role, "content": m.content} for m in request.messages],
@@ -87,6 +117,7 @@ class OllamaProvider(BaseModelProvider):
             _http_post_json,
             f"{self._base_url}/api/chat",
             payload,
+            headers=self._auth_headers(),
             timeout=request.timeout_seconds,
         )
         msg = raw.get("message") or {}

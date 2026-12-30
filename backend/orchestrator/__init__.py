@@ -91,6 +91,15 @@ def register_model_router_service(
 
     if register_default_adapters:
         router.register_provider(OllamaProvider(cfg.ollama_base_url))
+        if cfg.ollama_api_key:
+            router.register_provider(
+                OllamaProvider(
+                    base_url=cfg.ollama_cloud_base_url,
+                    api_key=cfg.ollama_api_key,
+                    provider_name="ollama_cloud",
+                    locality=ProviderLocality.CLOUD,
+                )
+            )
         if cfg.gemini_api_key:
             router.register_provider(GeminiProvider(cfg.gemini_api_key))
         if cfg.hosted_base_url:

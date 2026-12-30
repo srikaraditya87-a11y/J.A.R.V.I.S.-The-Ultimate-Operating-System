@@ -118,6 +118,11 @@ class RouterConfig(BaseModel):
     ollama_model_fast: str = "llama3.2:3b"
     ollama_model_balanced: str = "llama3.1:8b"
     ollama_model_advanced: str = "qwen2.5-coder:14b"
+    ollama_api_key: str = ""
+    ollama_cloud_base_url: str = "https://ollama.com"
+    ollama_cloud_model_fast: str = "gemma4:31b"
+    ollama_cloud_model_balanced: str = "gemma4:31b"
+    ollama_cloud_model_advanced: str = "gpt-oss:120b-cloud"
 
     gemini_api_key: str = ""
     gemini_model_fast: str = "gemini-2.5-flash-lite"
@@ -152,6 +157,11 @@ class RouterConfig(BaseModel):
                 "OLLAMA_MODEL_BALANCED", get("OLLAMA_DEFAULT_MODEL", "llama3.1:8b")
             ),
             ollama_model_advanced=get("OLLAMA_MODEL_ADVANCED", "qwen2.5-coder:14b"),
+            ollama_api_key=get("OLLAMA_API_KEY", ""),
+            ollama_cloud_base_url=get("OLLAMA_CLOUD_BASE_URL", "https://ollama.com"),
+            ollama_cloud_model_fast=get("OLLAMA_CLOUD_MODEL_FAST", "gemma4:31b"),
+            ollama_cloud_model_balanced=get("OLLAMA_CLOUD_MODEL_BALANCED", "gemma4:31b"),
+            ollama_cloud_model_advanced=get("OLLAMA_CLOUD_MODEL_ADVANCED", "gpt-oss:120b-cloud"),
             gemini_api_key=get("GEMINI_API_KEY", ""),
             gemini_model_fast=get("GEMINI_MODEL_FAST", "gemini-2.5-flash-lite"),
             gemini_model_balanced=get("GEMINI_MODEL_BALANCED", "gemini-2.5-flash"),
@@ -215,6 +225,45 @@ class RouterConfig(BaseModel):
                 priority_bias=0.10,
             ),
         ]
+
+        if self.ollama_api_key:
+            specs.extend(
+                [
+                    ModelSpec(
+                        spec_id="ollama_cloud_fast",
+                        provider="ollama_cloud",
+                        model_name=self.ollama_cloud_model_fast,
+                        locality=ProviderLocality.CLOUD,
+                        profiles=(ModelRoutingProfile.FAST, ModelRoutingProfile.BALANCED),
+                        capabilities=ModelCapabilities(
+                            context_window=128_000,
+                            supports_tools=True,
+                            supports_vision=True,
+                            coding_strength=0.84,
+                            reasoning_strength=0.84,
+                        ),
+                        expected_latency_ms=650.0,
+                        cost_per_1k_tokens_usd=0.0004,
+                    ),
+                    ModelSpec(
+                        spec_id="ollama_cloud_advanced",
+                        provider="ollama_cloud",
+                        model_name=self.ollama_cloud_model_advanced,
+                        locality=ProviderLocality.CLOUD,
+                        profiles=(ModelRoutingProfile.ADVANCED, ModelRoutingProfile.BALANCED),
+                        capabilities=ModelCapabilities(
+                            context_window=128_000,
+                            supports_tools=True,
+                            supports_vision=False,
+                            coding_strength=0.93,
+                            reasoning_strength=0.94,
+                        ),
+                        expected_latency_ms=1100.0,
+                        cost_per_1k_tokens_usd=0.0010,
+                        priority_bias=0.14,
+                    ),
+                ]
+            )
 
         if self.gemini_api_key:
             specs.extend(
