@@ -28,6 +28,7 @@ from jarvis_contracts import (
 
 from backend.agents import AgentRuntime
 from backend.bus import BusEvent, EventBus, StreamChannel
+from backend.integrations import LiveFeedCoordinator
 from backend.kernel import JarvisKernel, ServiceDescriptor
 from backend.orchestrator import PersonalityEngine, ProactiveCircumstanceEngine
 from backend.security import SecurityRuntime
@@ -288,6 +289,7 @@ class CommandDeckGateway:
         ambient_buffer: AmbientAudioRingBuffer | None = None,
         circumstance_engine: ProactiveCircumstanceEngine | None = None,
         tts: VoiceTTSRouter | None = None,
+        live_feeds: LiveFeedCoordinator | None = None,
     ) -> None:
         self._kernel = kernel
         self._storage = storage
@@ -300,6 +302,7 @@ class CommandDeckGateway:
         self._ambient_buffer = ambient_buffer
         self._circumstance_engine = circumstance_engine
         self._tts = tts
+        self._live_feeds = live_feeds
 
         self.hub = DeckTelemetryHub(bus)
         self.layouts = DeckLayoutManager(storage.settings)
@@ -415,6 +418,20 @@ class CommandDeckGateway:
     def update_feed_widget(self, widget: FeedWidgetStatus) -> None:
         self._feed_widgets[widget.widget_id] = widget
 
+    def _sync_live_feeds(self) -> None:
+        if self._live_feeds is None:
+            return
+        for widget_id, res in self._live_feeds.latest_results().items():
+            self._feed_widgets[widget_id] = FeedWidgetStatus(
+                widget_id=res.widget_id,
+                label=res.label,
+                freshness=res.freshness,
+                source=res.connector_id,
+                summary=res.summary,
+                payload=res.payload,
+                updated_at=res.fetched_at,
+            )
+
     def list_catalog(self) -> dict[str, Any]:
         return {
             "workspaces_17": list(HUD_WORKSPACES_17),
@@ -475,6 +492,7 @@ class CommandDeckGateway:
         return rows, active_count
 
     async def build_telemetry_frame(self) -> DeckTelemetryFrame:
+        self._sync_live_feeds()
         health = await self._kernel.health_snapshot()
         incomplete_tasks = await self._storage.tasks.list_incomplete()
         pending_approvals = await self._storage.approvals.list_pending()
@@ -1080,6 +1098,27 @@ class CommandDeckGateway:
                     error=result.get("error"),
                 )
 
+            if cmd_type == DeckCommandType.POLL_LIVE_FEEDS:
+                if self._live_feeds is None:
+                    raise RuntimeError("LiveFeedCoordinator is not wired into CommandDeckGateway.")
+                force = bool(payload.get("force", False))
+                target_widget = payload.get("widget_id")
+                if target_widget:
+                    res_item = await self._live_feeds.poll_widget(str(target_widget), force=force)
+                    polled = {res_item.widget_id: res_item.model_dump(mode="json")}
+                else:
+                    all_res = await self._live_feeds.poll_all(force=force)
+                    polled = {k: v.model_dump(mode="json") for k, v in all_res.items()}
+                self._sync_live_feeds()
+                await self.broadcast_telemetry_frame()
+                return DeckCommandResult(
+                    command_id=command.command_id,
+                    command_type=cmd_type,
+                    succeeded=True,
+                    message=f"Polled {len(polled)} live intelligence connector(s).",
+                    data={"results": polled},
+                )
+
             return DeckCommandResult(
                 command_id=command.command_id,
                 command_type=cmd_type,
@@ -1285,6 +1324,7 @@ def register_interface_gateway_service(
     ambient_buffer: AmbientAudioRingBuffer | None = None,
     circumstance_engine: ProactiveCircumstanceEngine | None = None,
     tts: VoiceTTSRouter | None = None,
+    live_feeds: LiveFeedCoordinator | None = None,
 ) -> CommandDeckGateway:
     """Wires CommandDeckGateway into JarvisKernel at Layer 6 (INTERFACE)."""
     gateway = CommandDeckGateway(
@@ -1299,6 +1339,7 @@ def register_interface_gateway_service(
         ambient_buffer=ambient_buffer,
         circumstance_engine=circumstance_engine,
         tts=tts,
+        live_feeds=live_feeds,
     )
     deps = ["storage_database", "event_bus", "security_runtime"]
     if agents is not None:

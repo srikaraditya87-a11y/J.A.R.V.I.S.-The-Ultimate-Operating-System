@@ -98,14 +98,23 @@ class VoiceRuntimeConfig(BaseModel):
 
     primary_provider: VoiceProvider = VoiceProvider.PIPER_LOCAL
     fallback_provider: VoiceProvider = VoiceProvider.PIPER_LOCAL
+    preferred_tts_engine: str = ""
     piper_voice_model: str = "en_GB-alan-medium"
     elevenlabs_api_key: str = ""
     elevenlabs_voice_id: str = ""
+    fishaudio_api_key: str = ""
+    fishaudio_voice_id: str = ""
+    fishaudio_model: str = "s3-pro"
     whisper_model_size: str = "base.en"
     sample_rate_hz: int = Field(default=16_000, ge=8_000, le=48_000)
     active_conversation_window_sec: float = Field(default=15.0, ge=1.0, le=120.0)
     debounce_ms: int = Field(default=900, ge=100, le=5000)
     wake_word_config: WakeWordConfig = Field(default_factory=WakeWordConfig)
+
+    @property
+    def effective_primary_engine(self) -> str:
+        raw = self.preferred_tts_engine.strip().lower()
+        return raw if raw else self.primary_provider.value
 
     @classmethod
     def from_env(cls, dotenv_path: Path | None = None) -> VoiceRuntimeConfig:
@@ -115,11 +124,15 @@ class VoiceRuntimeConfig(BaseModel):
             return os.environ.get(key, file_vars.get(key, default)) or default
 
         raw_provider = get("VOICE_PRIMARY_PROVIDER", "piper").strip().lower()
-        primary = (
-            VoiceProvider.ELEVENLABS
-            if raw_provider == "elevenlabs"
-            else VoiceProvider.PIPER_LOCAL
-        )
+        if raw_provider in {"fish_audio", "fishaudio", "fish"}:
+            preferred_engine = "fish_audio"
+            primary = VoiceProvider.ELEVENLABS
+        elif raw_provider == "elevenlabs":
+            preferred_engine = "elevenlabs"
+            primary = VoiceProvider.ELEVENLABS
+        else:
+            preferred_engine = "piper_local"
+            primary = VoiceProvider.PIPER_LOCAL
 
         raw_triggers = get("WAKE_WORDS", "hey_jarvis,jarvis,hey_j,j,daddys_home")
         triggers: list[WakeWordTrigger] = []
@@ -138,9 +151,13 @@ class VoiceRuntimeConfig(BaseModel):
         return cls(
             primary_provider=primary,
             fallback_provider=VoiceProvider.PIPER_LOCAL,
+            preferred_tts_engine=preferred_engine,
             piper_voice_model=get("PIPER_VOICE_MODEL", "en_GB-alan-medium"),
             elevenlabs_api_key=get("ELEVENLABS_API_KEY", ""),
             elevenlabs_voice_id=get("ELEVENLABS_VOICE_ID", ""),
+            fishaudio_api_key=get("FISHAUDIO_API_KEY", ""),
+            fishaudio_voice_id=get("FISHAUDIO_VOICE_ID", ""),
+            fishaudio_model=get("FISHAUDIO_MODEL", "s3-pro"),
             whisper_model_size=get("WHISPER_MODEL_SIZE", "base.en"),
             active_conversation_window_sec=float(get("VOICE_ACTIVE_WINDOW_SEC", "15.0")),
             wake_word_config=ww_cfg,

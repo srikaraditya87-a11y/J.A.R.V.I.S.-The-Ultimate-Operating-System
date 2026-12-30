@@ -65,6 +65,7 @@ class DeckCommandType(StrEnum):
     SET_CIRCUMSTANCE = "set_circumstance"
     FETCH_WORKSPACE = "fetch_workspace"
     WORKSPACE_ACTION = "workspace_action"
+    POLL_LIVE_FEEDS = "poll_live_feeds"
 
 
 class FeedWidgetStatus(BaseModel):

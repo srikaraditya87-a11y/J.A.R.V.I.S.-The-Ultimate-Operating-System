@@ -18,8 +18,6 @@ from backend.bus import BusEvent, EventBus, StreamChannel
 from backend.security import LockdownController
 from backend.storage import SettingsRepository
 
-from .models import VoiceRuntimeConfig
-
 VOICE_SESSION_SETTINGS_KEY = "voice.session_state"
 VOICE_PROVIDER_PREFS_KEY = "voice.provider_preferences"
 
@@ -37,6 +35,7 @@ class AudioOutputChunk(BaseModel):
     audio_bytes: bytes
     mime_type: str = "audio/pcm"
     provider: VoiceProvider
+    engine_name: str = ""
     voice_id: str
     text_segment: str
     is_final: bool = False
@@ -46,6 +45,7 @@ class SpeechSynthesisResult(BaseModel):
     completed: bool
     interrupted: bool = False
     provider_used: VoiceProvider
+    engine_used: str = ""
     fallback_used: bool = False
     voice_id: str
     chunks_emitted: int = 0
@@ -65,10 +65,15 @@ def split_speech_segments(text: str) -> list[str]:
 
 
 class BaseTTSProvider(ABC):
-    """Adapter contract keeping voice synthesis completely independent of PersonalityEngine."""
+    """Adapter contract keeping voice synthesis independent of PersonalityEngine."""
 
     provider_type: VoiceProvider
     is_cloud: bool
+    engine_name: str = ""
+
+    @property
+    def resolved_engine_name(self) -> str:
+        return self.engine_name.strip().lower() or self.provider_type.value
 
     @abstractmethod
     async def is_available(self) -> bool:
@@ -85,10 +90,87 @@ class BaseTTSProvider(ABC):
         """Synthesizes one speech segment and returns `(audio_bytes, mime_type)`."""
 
 
-class ElevenLabsTTSProvider(BaseTTSProvider):
-    """Primary cloud streaming adapter for ElevenLabs (credentials strictly from .env/Vault)."""
+class FishAudioTTSProvider(BaseTTSProvider):
+    """Cloud TTS adapter for Fish Audio s3-pro (credentials strictly from .env/Vault)."""
 
     provider_type = VoiceProvider.ELEVENLABS
+    engine_name = "fish_audio"
+    is_cloud = True
+
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        default_voice_id: str = "",
+        model: str = "s3-pro",
+        base_url: str = "https://api.fish.audio",
+        timeout_seconds: float = 20.0,
+    ) -> None:
+        self._api_key = api_key.strip()
+        self._default_voice_id = default_voice_id.strip()
+        self._model = model.strip() or "s3-pro"
+        self._base_url = base_url.rstrip("/")
+        self._timeout = timeout_seconds
+
+    def _auth_headers(self) -> dict[str, str]:
+        if not self._api_key:
+            return {}
+        return {
+            "Authorization": f"Bearer {self._api_key}",
+            "model": self._model,
+            "Content-Type": "application/json",
+            "Accept": "audio/mpeg",
+        }
+
+    async def is_available(self) -> bool:
+        return bool(self._api_key and self._default_voice_id)
+
+    async def synthesize_segment(
+        self,
+        text: str,
+        *,
+        voice_id: str,
+        speaking_rate: float = 1.0,
+    ) -> tuple[bytes, str]:
+        if not self._api_key:
+            raise TTSProviderError("FISHAUDIO_API_KEY is not configured.")
+        target_voice = (voice_id or self._default_voice_id).strip()
+        if not target_voice:
+            raise TTSProviderError("FISHAUDIO_VOICE_ID is required for Fish Audio synthesis.")
+
+        url = f"{self._base_url}/v1/tts"
+        payload = {
+            "text": text,
+            "reference_id": target_voice,
+            "format": "mp3",
+            "prosody": {"speed": round(max(0.5, min(2.0, speaking_rate)), 2)},
+        }
+
+        def _post() -> bytes:
+            req = urllib_request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers=self._auth_headers(),
+                method="POST",
+            )
+            try:
+                with urllib_request.urlopen(req, timeout=self._timeout) as resp:
+                    return resp.read()
+            except urllib_error.HTTPError as exc:
+                detail = exc.read().decode("utf-8", errors="replace")[:240]
+                raise TTSProviderError(f"Fish Audio HTTP {exc.code}: {detail}") from exc
+            except Exception as exc:
+                raise TTSProviderError(f"Fish Audio transport error: {exc}") from exc
+
+        audio = await asyncio.to_thread(_post)
+        return audio, "audio/mpeg"
+
+
+class ElevenLabsTTSProvider(BaseTTSProvider):
+    """Cloud streaming adapter for ElevenLabs (credentials strictly from .env/Vault)."""
+
+    provider_type = VoiceProvider.ELEVENLABS
+    engine_name = "elevenlabs"
     is_cloud = True
 
     def __init__(
@@ -168,6 +250,7 @@ class PiperLocalTTSProvider(BaseTTSProvider):
     """Offline local Piper TTS fallback defaulting to crisp British male en_GB-alan-medium."""
 
     provider_type = VoiceProvider.PIPER_LOCAL
+    engine_name = "piper_local"
     is_cloud = False
 
     def __init__(
@@ -216,7 +299,7 @@ class PiperLocalTTSProvider(BaseTTSProvider):
 
 
 class VoiceTTSRouter:
-    """Manages provider switching, fallback, lockdown isolation, and interruptible streaming TTS."""
+    """Manages 3-tier provider switching (Fish Audio -> ElevenLabs -> Piper), lockdown & streaming TTS."""
 
     def __init__(
         self,
@@ -230,15 +313,17 @@ class VoiceTTSRouter:
         self._bus = bus
         self._config = config or VoiceRuntimeConfig()
         self._lockdown = lockdown
-        self._providers: dict[VoiceProvider, BaseTTSProvider] = {}
+        self._providers: dict[str, BaseTTSProvider] = {}
+        self._preferred_engine: str = self._config.effective_primary_engine
         self._session_state = VoiceSessionState(
             mode=ConversationMode.COMPANION_TALK_FIRST,
             primary_provider=self._config.primary_provider,
             fallback_provider=self._config.fallback_provider,
         )
-        self._voice_ids: dict[VoiceProvider, str] = {
-            VoiceProvider.ELEVENLABS: self._config.elevenlabs_voice_id,
-            VoiceProvider.PIPER_LOCAL: self._config.piper_voice_model,
+        self._voice_ids: dict[str, str] = {
+            "fish_audio": self._config.fishaudio_voice_id,
+            VoiceProvider.ELEVENLABS.value: self._config.elevenlabs_voice_id,
+            VoiceProvider.PIPER_LOCAL.value: self._config.piper_voice_model,
         }
         self._started = False
 
@@ -246,11 +331,17 @@ class VoiceTTSRouter:
     def session_state(self) -> VoiceSessionState:
         return self._session_state
 
-    def register_provider(self, provider: BaseTTSProvider) -> None:
-        self._providers[provider.provider_type] = provider
+    @property
+    def preferred_engine(self) -> str:
+        return self._preferred_engine
 
-    def get_voice_id(self, provider: VoiceProvider) -> str:
-        return self._voice_ids.get(provider, "")
+    def register_provider(self, provider: BaseTTSProvider, *, engine_key: str | None = None) -> None:
+        key = (engine_key or provider.resolved_engine_name).strip().lower()
+        self._providers[key] = provider
+
+    def get_voice_id(self, provider: VoiceProvider | str) -> str:
+        key = provider.value if isinstance(provider, VoiceProvider) else str(provider).strip().lower()
+        return self._voice_ids.get(key, "")
 
     async def start(self) -> None:
         saved_state = await self._settings.get_setting(VOICE_SESSION_SETTINGS_KEY)
@@ -260,10 +351,10 @@ class VoiceTTSRouter:
         saved_voices = await self._settings.get_setting(VOICE_PROVIDER_PREFS_KEY)
         if isinstance(saved_voices, dict):
             for key, val in saved_voices.items():
-                try:
-                    self._voice_ids[VoiceProvider(key)] = str(val)
-                except ValueError:
-                    continue
+                if key == "preferred_engine":
+                    self._preferred_engine = str(val).strip().lower()
+                else:
+                    self._voice_ids[str(key).strip().lower()] = str(val)
         self._started = True
 
     async def stop(self) -> None:
@@ -273,16 +364,22 @@ class VoiceTTSRouter:
         self,
         *,
         primary_provider: VoiceProvider | None = None,
+        preferred_engine: str | None = None,
         speaking_rate: float | None = None,
         volume_pct: int | None = None,
         mic_device_id: str | None = None,
         speaker_device_id: str | None = None,
         elevenlabs_voice_id: str | None = None,
+        fishaudio_voice_id: str | None = None,
         piper_voice_model: str | None = None,
     ) -> VoiceSessionState:
         updates: dict[str, object] = {}
         if primary_provider is not None:
             updates["primary_provider"] = primary_provider
+            if preferred_engine is None:
+                self._preferred_engine = primary_provider.value
+        if preferred_engine is not None:
+            self._preferred_engine = preferred_engine.strip().lower()
         if speaking_rate is not None:
             updates["speaking_rate"] = speaking_rate
         if volume_pct is not None:
@@ -301,14 +398,25 @@ class VoiceTTSRouter:
             )
 
         if elevenlabs_voice_id is not None:
-            self._voice_ids[VoiceProvider.ELEVENLABS] = elevenlabs_voice_id.strip()
+            self._voice_ids[VoiceProvider.ELEVENLABS.value] = elevenlabs_voice_id.strip()
+        if fishaudio_voice_id is not None:
+            self._voice_ids["fish_audio"] = fishaudio_voice_id.strip()
         if piper_voice_model is not None:
-            self._voice_ids[VoiceProvider.PIPER_LOCAL] = piper_voice_model.strip()
+            self._voice_ids[VoiceProvider.PIPER_LOCAL.value] = piper_voice_model.strip()
 
-        if elevenlabs_voice_id is not None or piper_voice_model is not None:
+        if any(
+            x is not None
+            for x in (
+                elevenlabs_voice_id,
+                fishaudio_voice_id,
+                piper_voice_model,
+                preferred_engine,
+                primary_provider,
+            )
+        ):
             await self._settings.set_setting(
                 VOICE_PROVIDER_PREFS_KEY,
-                {k.value: v for k, v in self._voice_ids.items()},
+                {**self._voice_ids, "preferred_engine": self._preferred_engine},
             )
 
         return self._session_state
@@ -320,21 +428,28 @@ class VoiceTTSRouter:
             and self._lockdown.state.outbound_integrations_frozen
         )
 
-    def _candidate_order(self) -> list[tuple[VoiceProvider, bool]]:
-        """Returns ordered `(provider, is_fallback)` list respecting Emergency Lockdown."""
-        order: list[tuple[VoiceProvider, bool]] = []
-        primary = self._session_state.primary_provider
-        fallback = self._session_state.fallback_provider
+    def _candidate_order(self) -> list[tuple[str, bool]]:
+        """Returns ordered `(engine_key, is_fallback)` respecting Emergency Lockdown."""
+        preferred = self._preferred_engine
+        fallback = self._session_state.fallback_provider.value
 
-        for idx, p_type in enumerate((primary, fallback)):
-            if any(existing == p_type for existing, _ in order):
+        if preferred == "fish_audio":
+            raw_sequence = ["fish_audio", VoiceProvider.ELEVENLABS.value, fallback]
+        elif preferred == VoiceProvider.ELEVENLABS.value:
+            raw_sequence = [VoiceProvider.ELEVENLABS.value, "fish_audio", fallback]
+        else:
+            raw_sequence = [preferred, fallback]
+
+        order: list[tuple[str, bool]] = []
+        for idx, engine_key in enumerate(raw_sequence):
+            if any(existing == engine_key for existing, _ in order):
                 continue
-            adapter = self._providers.get(p_type)
+            adapter = self._providers.get(engine_key)
             if adapter is None:
                 continue
             if adapter.is_cloud and self._is_cloud_blocked():
                 continue
-            order.append((p_type, idx > 0 or p_type != primary))
+            order.append((engine_key, idx > 0 or engine_key != preferred))
         return order
 
     async def stream_speech(
@@ -343,7 +458,7 @@ class VoiceTTSRouter:
         *,
         abort_event: asyncio.Event | None = None,
     ) -> AsyncIterator[AudioOutputChunk]:
-        """Yields interruptible audio chunks, automatically falling back to local Piper on error."""
+        """Yields interruptible audio chunks with automatic cloud -> local Piper fallback."""
         segments = split_speech_segments(text)
         if not segments:
             return
@@ -362,11 +477,11 @@ class VoiceTTSRouter:
             last_error: Exception | None = None
             chunk_ready: AudioOutputChunk | None = None
 
-            for p_type, _is_fb in candidates:
+            for engine_key, _is_fb in candidates:
                 if abort_event is not None and abort_event.is_set():
                     return
-                provider = self._providers[p_type]
-                voice_id = self._voice_ids.get(p_type, "")
+                provider = self._providers[engine_key]
+                voice_id = self._voice_ids.get(engine_key, "")
                 try:
                     audio_bytes, mime = await provider.synthesize_segment(
                         segment, voice_id=voice_id, speaking_rate=rate
@@ -375,7 +490,8 @@ class VoiceTTSRouter:
                         chunk_index=emitted_idx,
                         audio_bytes=audio_bytes,
                         mime_type=mime,
-                        provider=p_type,
+                        provider=provider.provider_type,
+                        engine_name=engine_key,
                         voice_id=voice_id,
                         text_segment=segment,
                         is_final=(seg_idx == len(segments) - 1),
@@ -407,13 +523,15 @@ class VoiceTTSRouter:
         chunks: list[AudioOutputChunk] = []
         spoken_segments: list[str] = []
         provider_used = self._session_state.primary_provider
-        voice_used = self._voice_ids.get(provider_used, "")
+        engine_used = self._preferred_engine
+        voice_used = self._voice_ids.get(engine_used, "")
 
         try:
             async for chunk in self.stream_speech(text, abort_event=abort_event):
                 chunks.append(chunk)
                 spoken_segments.append(chunk.text_segment)
                 provider_used = chunk.provider
+                engine_used = chunk.engine_name or chunk.provider.value
                 voice_used = chunk.voice_id
                 if abort_event is not None and abort_event.is_set():
                     break
@@ -423,7 +541,8 @@ class VoiceTTSRouter:
                     completed=False,
                     interrupted=False,
                     provider_used=provider_used,
-                    fallback_used=(provider_used != self._session_state.primary_provider),
+                    engine_used=engine_used,
+                    fallback_used=(engine_used != self._preferred_engine),
                     voice_id=voice_used,
                     chunks_emitted=len(chunks),
                     spoken_text=" ".join(spoken_segments),
@@ -441,7 +560,8 @@ class VoiceTTSRouter:
             completed=not interrupted,
             interrupted=interrupted,
             provider_used=provider_used,
-            fallback_used=(provider_used != self._session_state.primary_provider),
+            engine_used=engine_used,
+            fallback_used=(engine_used != self._preferred_engine),
             voice_id=voice_used,
             chunks_emitted=len(chunks),
             spoken_text=" ".join(spoken_segments),
@@ -456,6 +576,7 @@ class VoiceTTSRouter:
                     producer="voice.tts",
                     payload={
                         "provider": res.provider_used.value,
+                        "engine_used": res.engine_used,
                         "fallback_used": res.fallback_used,
                         "chunks_emitted": res.chunks_emitted,
                         "interrupted": res.interrupted,
@@ -468,9 +589,9 @@ class VoiceTTSRouter:
     async def health_check(self) -> tuple[bool, str]:
         if not self._started:
             return False, "VoiceTTSRouter is stopped."
-        names = [p.value for p in self._providers]
+        names = sorted(self._providers.keys())
         return (
             True,
-            f"VoiceTTSRouter active (primary={self._session_state.primary_provider.value}, "
+            f"VoiceTTSRouter active (preferred={self._preferred_engine}, "
             f"providers={names}, cloud_blocked={self._is_cloud_blocked()}).",
         )

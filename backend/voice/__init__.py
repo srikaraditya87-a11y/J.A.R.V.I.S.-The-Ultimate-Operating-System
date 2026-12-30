@@ -50,6 +50,7 @@ from .tts import (
     AudioOutputChunk,
     BaseTTSProvider,
     ElevenLabsTTSProvider,
+    FishAudioTTSProvider,
     PiperLocalTTSProvider,
     SpeechSynthesisResult,
     TTSProviderError,
@@ -134,6 +135,14 @@ def register_speech_services(
         lockdown=security.lockdown,
     )
     if register_default_tts_providers:
+        if cfg.fishaudio_api_key:
+            tts.register_provider(
+                FishAudioTTSProvider(
+                    api_key=cfg.fishaudio_api_key,
+                    default_voice_id=cfg.fishaudio_voice_id,
+                    model=cfg.fishaudio_model,
+                )
+            )
         tts.register_provider(
             ElevenLabsTTSProvider(
                 api_key=cfg.elevenlabs_api_key,
@@ -250,6 +259,7 @@ __all__ = [
     "ElevenLabsTTSProvider",
     "EnergyVAD",
     "FasterWhisperSTTProvider",
+    "FishAudioTTSProvider",
     "HybridKeywordWakeScorer",
     "InterruptionRecord",
     "MultiWakeWordDetector",

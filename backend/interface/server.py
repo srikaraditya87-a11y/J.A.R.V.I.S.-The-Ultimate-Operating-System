@@ -25,6 +25,12 @@ from backend.computer import (
     register_companion_ipc_service,
     register_computer_runtime_services,
 )
+from backend.integrations import (
+    BaseHTTPTransport,
+    LiveConnectorsConfig,
+    LiveFeedCoordinator,
+    register_live_feed_service,
+)
 from backend.kernel import JarvisKernel
 from backend.orchestrator import (
     PersonalityServices,
@@ -90,6 +96,7 @@ class JarvisAppConfig(BaseModel):
     approval_signing_secret: str
     dry_run_computer: bool = False
     voice_config: VoiceRuntimeConfig = Field(default_factory=VoiceRuntimeConfig)
+    connectors_config: LiveConnectorsConfig = Field(default_factory=LiveConnectorsConfig)
 
     @classmethod
     def from_env(
@@ -127,6 +134,7 @@ class JarvisAppConfig(BaseModel):
             approval_signing_secret=get_secret("JARVIS_JWT_SECRET"),
             dry_run_computer=dry_run_computer,
             voice_config=VoiceRuntimeConfig.from_env(env_file if env_file.is_file() else None),
+            connectors_config=LiveConnectorsConfig.from_env(env_file if env_file.is_file() else None),
         )
 
 
@@ -149,6 +157,7 @@ class JarvisApplication:
     ipc_bridge: CompanionIPCBridge
     computer: ComputerRuntimeServices
     browser: BrowserRuntime
+    live_feeds: LiveFeedCoordinator
     gateway: CommandDeckGateway
 
     @classmethod
@@ -160,6 +169,7 @@ class JarvisApplication:
         os_adapter: OSBackendAdapter | None = None,
         browser_adapter: BrowserBackendAdapter | None = None,
         stt_provider: BaseSTTProvider | None = None,
+        http_transport: BaseHTTPTransport | None = None,
         register_default_tts_providers: bool = True,
     ) -> JarvisApplication:
         config.data_dir.mkdir(parents=True, exist_ok=True)
@@ -243,6 +253,13 @@ class JarvisApplication:
             file_ops=computer.file_ops,
             adapter=eff_browser_adapter,
         )
+        live_feeds = register_live_feed_service(
+            kernel,
+            bus,
+            security,
+            config=config.connectors_config,
+            transport=http_transport,
+        )
         gateway = register_interface_gateway_service(
             kernel,
             storage,
@@ -255,6 +272,7 @@ class JarvisApplication:
             ambient_buffer=ambient_buffer,
             circumstance_engine=circumstance_engine,
             tts=speech.tts,
+            live_feeds=live_feeds,
         )
 
         return cls(
@@ -273,6 +291,7 @@ class JarvisApplication:
             ipc_bridge=ipc_bridge,
             computer=computer,
             browser=browser,
+            live_feeds=live_feeds,
             gateway=gateway,
         )
 
