@@ -1,15 +1,18 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { AutoSurfacePayload, DeckMode, DeckTelemetryFrame } from "../lib/deckTypes";
 import { LocalDeckSocketClient, postDeckCommand } from "../lib/wsClient";
 import { BottomStatusStrip } from "./BottomStatusStrip";
 import { DualModeRail } from "./DualModeRail";
+import { NeuralNetworkCanvas, type StimulusPulseSignal } from "./NeuralNetworkCanvas";
 import { TopStatusCapsule } from "./TopStatusCapsule";
 
 async function invokeTauriSurface(reason: string): Promise<void> {
   const win = window as unknown as {
-    __TAURI__?: { core?: { invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> } };
+    __TAURI__?: {
+      core?: { invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> };
+    };
   };
   if (win.__TAURI__?.core?.invoke) {
     try {
@@ -24,8 +27,22 @@ export function CommandDeckChrome() {
   const [connected, setConnected] = useState(false);
   const [wsLatencyMs, setWsLatencyMs] = useState<number | null>(null);
   const [telemetry, setTelemetry] = useState<DeckTelemetryFrame | null>(null);
-  const [localEnergy, setLocalEnergy] = useState(0.15);
+  const [localEnergy, setLocalEnergy] = useState(0.16);
+  const [micReactive, setMicReactive] = useState(false);
+  const [pulseSignal, setPulseSignal] = useState<StimulusPulseSignal>({
+    seq: 0,
+    strength: 0.2,
+    shockwave: false,
+  });
+
   const clientRef = useRef<LocalDeckSocketClient | null>(null);
+  const pulseSeqRef = useRef(0);
+
+  const fireStimulus = useCallback((strength: number, shockwave: boolean) => {
+    pulseSeqRef.current += 1;
+    setLocalEnergy((prev) => Math.min(1.0, Math.max(prev, strength)));
+    setPulseSignal({ seq: pulseSeqRef.current, strength, shockwave });
+  }, []);
 
   useEffect(() => {
     const client = new LocalDeckSocketClient({
@@ -34,8 +51,13 @@ export function CommandDeckChrome() {
         setLocalEnergy(frame.situational.stimulus_energy);
       },
       onAutoSurface: (ev: AutoSurfacePayload) => {
-        setLocalEnergy(ev.stimulus_energy);
+        fireStimulus(Math.max(0.9, ev.stimulus_energy), true);
         void invokeTauriSurface(ev.reason);
+      },
+      onBusEvent: (channel) => {
+        if (channel === "voice_events" || channel === "task_lifecycle") {
+          fireStimulus(0.55, false);
+        }
       },
       onLatencySample: (ms) => setWsLatencyMs(ms),
       onConnectionChange: (isUp) => setConnected(isUp),
@@ -46,6 +68,7 @@ export function CommandDeckChrome() {
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === "F9") {
         ev.preventDefault();
+        fireStimulus(0.12, false);
         void dispatchCommand("trigger_silence", { source: "global_f9" });
       } else if (ev.key === "Tab" && ev.altKey) {
         ev.preventDefault();
@@ -61,7 +84,7 @@ export function CommandDeckChrome() {
       window.removeEventListener("keydown", onKeyDown);
       client.disconnect();
     };
-  }, [telemetry?.visual_state.deck_mode]);
+  }, [fireStimulus, telemetry?.visual_state.deck_mode]);
 
   async function dispatchCommand(commandType: string, payload: Record<string, unknown> = {}) {
     const sent = clientRef.current?.sendCommand(commandType, payload) ?? false;
@@ -75,6 +98,7 @@ export function CommandDeckChrome() {
   }
 
   const visual = telemetry?.visual_state;
+  const sit = telemetry?.situational;
   const accentHex = visual?.accent_hex ?? "#00D4FF";
   const deckMode: DeckMode = visual?.deck_mode ?? "focus_neural";
   const topAgents = (telemetry?.agents_matrix ?? []).slice(0, 5);
@@ -83,7 +107,7 @@ export function CommandDeckChrome() {
   return (
     <main
       onMouseEnter={() => {
-        setLocalEnergy((e) => Math.max(e, 0.42));
+        fireStimulus(0.45, false);
         void dispatchCommand("hover_reveal", { hovered: true });
         void invokeTauriSurface("pointer_hover");
       }}
@@ -92,46 +116,47 @@ export function CommandDeckChrome() {
       }}
       className="relative h-screen w-screen overflow-hidden bg-black text-slate-100 font-mono select-none"
     >
-      {/* Pure-black radial atmospheric backdrop + Drop 6.2 Vibrating 3D Neural Stage mount */}
-      <div
-        className="pointer-events-none absolute inset-0 transition-opacity duration-300"
-        style={{
-          background: `radial-gradient(circle at 50% 48%, ${accentHex}${Math.round(
-            18 + localEnergy * 30
-          )
-            .toString(16)
-            .padStart(2, "0")} 0%, #020612 42%, #000000 78%)`,
-        }}
+      {/* Living, Vibrating 3D Neural Network Centerpiece (Drop 6.2) */}
+      <NeuralNetworkCanvas
+        accentHex={accentHex}
+        posture={sit?.posture ?? "relaxed_idle"}
+        voiceState={telemetry?.voice_state ?? "idle_listening"}
+        stimulusEnergy={localEnergy}
+        activeAgentsCount={telemetry?.active_agents_count ?? 0}
+        lockdownActive={telemetry?.lockdown_active ?? false}
+        reducedMotion={visual?.reduced_motion ?? false}
+        micReactive={micReactive}
+        pulseSignal={pulseSignal}
       />
 
-      {/* Center Stage Anchor (replaced by Vibrating 3D Neural Network in Drop 6.2 & Globe in Drop 6.3) */}
-      <section className="relative z-10 flex h-full w-full items-center justify-center">
-        <div
-          className="flex h-64 w-64 flex-col items-center justify-center rounded-full border text-center transition-transform duration-150"
-          style={{
-            borderColor: `${accentHex}55`,
-            boxShadow: `0 0 ${Math.round(28 + localEnergy * 55)}px ${accentHex}33`,
-            transform: `scale(${1 + localEnergy * 0.06})`,
-          }}
-        >
-          <span className="text-[10px] tracking-[0.26em] uppercase" style={{ color: accentHex }}>
-            {visual?.centerpiece === "earth_globe" ? "3D EARTH GLOBE STAGE" : "NEURAL RESONANCE CORE"}
-          </span>
-          <span className="mt-2 text-xs text-slate-400">
-            Stimulus: {Math.round(localEnergy * 100)}%
-          </span>
-        </div>
-      </section>
+      {/* Subtle radial edge vignette so glass panels remain razor-sharp over the 3D field */}
+      <div
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            "radial-gradient(circle at 50% 50%, transparent 38%, rgba(0, 0, 0, 0.72) 100%)",
+        }}
+      />
 
       <TopStatusCapsule
         connected={connected}
         wsLatencyMs={wsLatencyMs}
         telemetry={telemetry}
         accentHex={accentHex}
-        onSwitchDeckMode={(mode) => void dispatchCommand("set_deck_mode", { deck_mode: mode })}
-        onToggleAmbient={() => void dispatchCommand("toggle_ambient_buffer")}
+        onSwitchDeckMode={(mode) => {
+          fireStimulus(0.5, false);
+          void dispatchCommand("set_deck_mode", { deck_mode: mode });
+        }}
+        onToggleAmbient={() => {
+          setMicReactive((m) => !m);
+          fireStimulus(0.6, true);
+          void dispatchCommand("toggle_ambient_buffer");
+        }}
         onToggleCamera={() => void dispatchCommand("toggle_camera")}
-        onTriggerF9={() => void dispatchCommand("trigger_silence", { source: "global_f9" })}
+        onTriggerF9={() => {
+          fireStimulus(0.12, false);
+          void dispatchCommand("trigger_silence", { source: "global_f9" });
+        }}
       />
 
       <DualModeRail
@@ -139,12 +164,14 @@ export function CommandDeckChrome() {
         activeWorkspaceSlug={visual?.active_workspace_slug ?? "command_deck"}
         accentHex={accentHex}
         manualLayoutLocked={visual?.manual_layout_locked ?? false}
-        onSelectWorkspace={(slug) =>
-          void dispatchCommand("switch_workspace", { workspace_slug: slug })
-        }
-        onHoverRevealChange={(hovered) =>
-          void dispatchCommand("hover_reveal", { hovered })
-        }
+        onSelectWorkspace={(slug) => {
+          fireStimulus(0.55, true);
+          void dispatchCommand("switch_workspace", { workspace_slug: slug });
+        }}
+        onHoverRevealChange={(hovered) => {
+          if (hovered) fireStimulus(0.38, false);
+          void dispatchCommand("hover_reveal", { hovered });
+        }}
       />
 
       {/* Right Glass Column: Agent Matrix (25) + Recent Activity */}
@@ -209,14 +236,17 @@ export function CommandDeckChrome() {
         accentHex={accentHex}
         wsLatencyMs={wsLatencyMs}
         onSubmitCommand={(text) => {
-          setLocalEnergy(0.95);
+          fireStimulus(0.96, true);
           void dispatchCommand("submit_utterance", { text, speak_response: false });
         }}
         onKeystrokeStimulus={() => {
-          setLocalEnergy((e) => Math.min(0.85, Math.max(e, 0.35) + 0.06));
+          fireStimulus(0.28, false);
         }}
         onToggleLock={() => void dispatchCommand("toggle_layout_lock")}
-        onTriggerSilence={() => void dispatchCommand("trigger_silence", { source: "global_f9" })}
+        onTriggerSilence={() => {
+          fireStimulus(0.12, false);
+          void dispatchCommand("trigger_silence", { source: "global_f9" });
+        }}
       />
     </main>
   );
