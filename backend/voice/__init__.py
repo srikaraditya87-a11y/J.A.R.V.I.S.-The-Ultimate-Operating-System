@@ -1,9 +1,9 @@
-"""Layer 5: Voice Intelligence Runtime — Multi-Wake-Word, VAD, Streaming STT, TTS & F9 Interruption.
+"""Layer 5: Voice Intelligence Runtime — Wake-Word, VAD, Streaming STT, TTS, F9 & Pipeline.
 
 Dependency rule: May ONLY import stdlib, third-party voice libs, jarvis_contracts (Layer 0),
 backend.kernel (Layer 0), backend.storage (Layer 1), backend.bus (Layer 2),
 backend.security (Layer 2), backend.orchestrator (Layer 3), backend.agents (Layer 4),
-and backend.voice.*
+backend.commands (Layer 4), and backend.voice.*
 """
 
 from __future__ import annotations
@@ -12,9 +12,11 @@ from dataclasses import dataclass
 
 from jarvis_contracts import FeatureFlag, KernelLayer
 
+from backend.agents import AgentRuntime
 from backend.bus import EventBus
+from backend.commands import VoiceMacroMatcher
 from backend.kernel import JarvisKernel, ServiceDescriptor
-from backend.orchestrator import PersonalityEngine
+from backend.orchestrator import ConversationEngine, PersonalityEngine
 from backend.security import SecurityRuntime
 from backend.storage import StorageContainer
 
@@ -27,6 +29,7 @@ from .models import (
     WakeWordDetection,
     WakeWordScore,
 )
+from .pipeline import VoicePipelineCoordinator, VoicePipelineState, VoiceTurnOutcome
 from .stt import (
     BaseSTTProvider,
     FasterWhisperSTTProvider,
@@ -176,6 +179,51 @@ def register_speech_services(
     return VoiceSpeechServices(stt=stt, tts=tts, interruption=interruption)
 
 
+def register_voice_pipeline_service(
+    kernel: JarvisKernel,
+    *,
+    wake_detector: MultiWakeWordDetector,
+    speech: VoiceSpeechServices,
+    agent_runtime: AgentRuntime,
+    security: SecurityRuntime,
+    bus: EventBus,
+    personality: PersonalityEngine | None = None,
+    conversation: ConversationEngine | None = None,
+    macro_matcher: VoiceMacroMatcher | None = None,
+) -> VoicePipelineCoordinator:
+    """Wires end-to-end VoicePipelineCoordinator into JarvisKernel at Layer 5 (INTEGRATIONS)."""
+    coordinator = VoicePipelineCoordinator(
+        wake_detector=wake_detector,
+        stt=speech.stt,
+        interruption=speech.interruption,
+        agent_runtime=agent_runtime,
+        security=security,
+        bus=bus,
+        personality=personality,
+        conversation=conversation,
+        macro_matcher=macro_matcher,
+    )
+    kernel.register_service(
+        ServiceDescriptor(
+            name="voice_pipeline_coordinator",
+            layer=KernelLayer.INTEGRATIONS,
+            dependencies=(
+                "voice_wake_word_detector",
+                "voice_stt_service",
+                "voice_interruption_controller",
+                "agent_runtime",
+                "security_runtime",
+            ),
+            required=False,
+            description="End-to-end voice loop connecting wake detection, STT, 30 voice macros, 25 agents, and streaming TTS.",
+            startup=coordinator.start,
+            shutdown=coordinator.stop,
+            health_check=coordinator.health_check,
+        )
+    )
+    return coordinator
+
+
 __all__ = [
     "AudioDeviceInfo",
     "AudioDeviceKind",
@@ -199,14 +247,18 @@ __all__ = [
     "TranscriptChunk",
     "VADFrameResult",
     "VoiceInterruptionController",
+    "VoicePipelineCoordinator",
+    "VoicePipelineState",
     "VoiceRuntimeConfig",
     "VoiceSpeechServices",
     "VoiceTTSRouter",
+    "VoiceTurnOutcome",
     "WakeWordDetection",
     "WakeWordScore",
     "WakeWordScorer",
     "compute_pcm16_features",
     "register_speech_services",
+    "register_voice_pipeline_service",
     "register_wake_word_service",
     "split_speech_segments",
 ]
