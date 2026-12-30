@@ -1,11 +1,18 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import type { AutoSurfacePayload, DeckMode, DeckTelemetryFrame } from "../lib/deckTypes";
+import type {
+  AutoSurfacePayload,
+  CenterpieceView,
+  DeckMode,
+  DeckTelemetryFrame,
+} from "../lib/deckTypes";
 import { LocalDeckSocketClient, postDeckCommand } from "../lib/wsClient";
 import { BottomStatusStrip } from "./BottomStatusStrip";
 import { DualModeRail } from "./DualModeRail";
+import { EarthGlobeCanvas } from "./EarthGlobeCanvas";
 import { NeuralNetworkCanvas, type StimulusPulseSignal } from "./NeuralNetworkCanvas";
+import { OrbitalTelemetryCards } from "./OrbitalTelemetryCards";
 import { TopStatusCapsule } from "./TopStatusCapsule";
 
 async function invokeTauriSurface(reason: string): Promise<void> {
@@ -29,6 +36,8 @@ export function CommandDeckChrome() {
   const [telemetry, setTelemetry] = useState<DeckTelemetryFrame | null>(null);
   const [localEnergy, setLocalEnergy] = useState(0.16);
   const [micReactive, setMicReactive] = useState(false);
+  const [loadHistory, setLoadHistory] = useState<number[]>([]);
+  const [localCenterpiece, setLocalCenterpiece] = useState<CenterpieceView>("neural_network");
   const [pulseSignal, setPulseSignal] = useState<StimulusPulseSignal>({
     seq: 0,
     strength: 0.2,
@@ -49,6 +58,15 @@ export function CommandDeckChrome() {
       onTelemetry: (frame) => {
         setTelemetry(frame);
         setLocalEnergy(frame.situational.stimulus_energy);
+        setLocalCenterpiece(frame.visual_state.centerpiece);
+
+        const loadVal =
+          frame.host_vitals.cpu_load_pct ??
+          frame.host_vitals.ram_used_pct ??
+          frame.host_vitals.disk_used_pct;
+        if (typeof loadVal === "number") {
+          setLoadHistory((prev) => [...prev.slice(-19), loadVal]);
+        }
       },
       onAutoSurface: (ev: AutoSurfacePayload) => {
         fireStimulus(Math.max(0.9, ev.stimulus_energy), true);
@@ -97,10 +115,17 @@ export function CommandDeckChrome() {
     }
   }
 
+  function switchCenterpiece(nextView: CenterpieceView) {
+    setLocalCenterpiece(nextView);
+    fireStimulus(0.65, true);
+    void dispatchCommand("set_centerpiece", { centerpiece: nextView });
+  }
+
   const visual = telemetry?.visual_state;
   const sit = telemetry?.situational;
   const accentHex = visual?.accent_hex ?? "#00D4FF";
   const deckMode: DeckMode = visual?.deck_mode ?? "focus_neural";
+  const activeCenterpiece: CenterpieceView = visual?.centerpiece ?? localCenterpiece;
   const topAgents = (telemetry?.agents_matrix ?? []).slice(0, 5);
   const recent = (telemetry?.recent_activity ?? []).slice(0, 4);
 
@@ -116,27 +141,46 @@ export function CommandDeckChrome() {
       }}
       className="relative h-screen w-screen overflow-hidden bg-black text-slate-100 font-mono select-none"
     >
-      {/* Living, Vibrating 3D Neural Network Centerpiece (Drop 6.2) */}
-      <NeuralNetworkCanvas
-        accentHex={accentHex}
-        posture={sit?.posture ?? "relaxed_idle"}
-        voiceState={telemetry?.voice_state ?? "idle_listening"}
-        stimulusEnergy={localEnergy}
-        activeAgentsCount={telemetry?.active_agents_count ?? 0}
-        lockdownActive={telemetry?.lockdown_active ?? false}
-        reducedMotion={visual?.reduced_motion ?? false}
-        micReactive={micReactive}
-        pulseSignal={pulseSignal}
-      />
+      {/* Dual 3D Centerpiece: Living Vibrating Neural Network (6.2) <-> Holographic Earth Globe (6.3) */}
+      {activeCenterpiece === "earth_globe" ? (
+        <EarthGlobeCanvas
+          accentHex={accentHex}
+          stimulusEnergy={localEnergy}
+          lockdownActive={telemetry?.lockdown_active ?? false}
+          reducedMotion={visual?.reduced_motion ?? false}
+        />
+      ) : (
+        <NeuralNetworkCanvas
+          accentHex={accentHex}
+          posture={sit?.posture ?? "relaxed_idle"}
+          voiceState={telemetry?.voice_state ?? "idle_listening"}
+          stimulusEnergy={localEnergy}
+          activeAgentsCount={telemetry?.active_agents_count ?? 0}
+          lockdownActive={telemetry?.lockdown_active ?? false}
+          reducedMotion={visual?.reduced_motion ?? false}
+          micReactive={micReactive}
+          pulseSignal={pulseSignal}
+        />
+      )}
 
-      {/* Subtle radial edge vignette so glass panels remain razor-sharp over the 3D field */}
+      {/* Subtle radial edge vignette */}
       <div
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            "radial-gradient(circle at 50% 50%, transparent 38%, rgba(0, 0, 0, 0.72) 100%)",
+            "radial-gradient(circle at 50% 50%, transparent 40%, rgba(0, 0, 0, 0.72) 100%)",
         }}
       />
+
+      {/* Floating Orbital Telemetry Cards (shown in 3D Globe view) */}
+      {activeCenterpiece === "earth_globe" && (
+        <OrbitalTelemetryCards
+          telemetry={telemetry}
+          wsLatencyMs={wsLatencyMs}
+          loadHistory={loadHistory}
+          accentHex={accentHex}
+        />
+      )}
 
       <TopStatusCapsule
         connected={connected}
@@ -159,12 +203,43 @@ export function CommandDeckChrome() {
         }}
       />
 
+      {/* Floating Stage Switcher Pill (Neural Core <-> 3D Globe) */}
+      <div className="fixed bottom-16 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full border border-cyan-400/20 bg-[#050A14]/80 p-1 text-[10px] tracking-widest uppercase backdrop-blur-xl">
+        <button
+          type="button"
+          onClick={() => switchCenterpiece("neural_network")}
+          className="rounded-full px-3 py-1 transition"
+          style={{
+            backgroundColor:
+              activeCenterpiece === "neural_network" ? `${accentHex}26` : "transparent",
+            color: activeCenterpiece === "neural_network" ? accentHex : "#94A3B8",
+          }}
+        >
+          Neural Core
+        </button>
+        <button
+          type="button"
+          onClick={() => switchCenterpiece("earth_globe")}
+          className="rounded-full px-3 py-1 transition"
+          style={{
+            backgroundColor:
+              activeCenterpiece === "earth_globe" ? `${accentHex}26` : "transparent",
+            color: activeCenterpiece === "earth_globe" ? accentHex : "#94A3B8",
+          }}
+        >
+          3D Globe
+        </button>
+      </div>
+
       <DualModeRail
         deckMode={deckMode}
         activeWorkspaceSlug={visual?.active_workspace_slug ?? "command_deck"}
         accentHex={accentHex}
         manualLayoutLocked={visual?.manual_layout_locked ?? false}
         onSelectWorkspace={(slug) => {
+          if (slug === "globe_3d") {
+            setLocalCenterpiece("earth_globe");
+          }
           fireStimulus(0.55, true);
           void dispatchCommand("switch_workspace", { workspace_slug: slug });
         }}
