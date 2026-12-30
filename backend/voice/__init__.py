@@ -1,4 +1,4 @@
-"""Layer 5: Voice Intelligence Runtime — Multi-Wake-Word, VAD, STT & Streaming TTS.
+"""Layer 5: Voice Intelligence Runtime — Multi-Wake-Word, VAD, Streaming STT, TTS & F9 Interruption.
 
 Dependency rule: May ONLY import stdlib, third-party voice libs, jarvis_contracts (Layer 0),
 backend.kernel (Layer 0), backend.storage (Layer 1), backend.bus (Layer 2),
@@ -8,12 +8,17 @@ and backend.voice.*
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from jarvis_contracts import FeatureFlag, KernelLayer
 
 from backend.bus import EventBus
 from backend.kernel import JarvisKernel, ServiceDescriptor
+from backend.orchestrator import PersonalityEngine
+from backend.security import SecurityRuntime
 from backend.storage import StorageContainer
 
+from .interrupt import AudioSinkCallback, InterruptionRecord, VoiceInterruptionController
 from .models import (
     AudioDeviceInfo,
     AudioDeviceKind,
@@ -22,6 +27,23 @@ from .models import (
     WakeWordDetection,
     WakeWordScore,
 )
+from .stt import (
+    BaseSTTProvider,
+    FasterWhisperSTTProvider,
+    STTProviderError,
+    StreamingSTTService,
+    TranscriptChunk,
+)
+from .tts import (
+    AudioOutputChunk,
+    BaseTTSProvider,
+    ElevenLabsTTSProvider,
+    PiperLocalTTSProvider,
+    SpeechSynthesisResult,
+    TTSProviderError,
+    VoiceTTSRouter,
+    split_speech_segments,
+)
 from .vad import EnergyVAD, VADFrameResult, compute_pcm16_features
 from .wake_word import (
     HybridKeywordWakeScorer,
@@ -29,6 +51,13 @@ from .wake_word import (
     OpenWakeWordAdapter,
     WakeWordScorer,
 )
+
+
+@dataclass
+class VoiceSpeechServices:
+    stt: StreamingSTTService
+    tts: VoiceTTSRouter
+    interruption: VoiceInterruptionController
 
 
 def register_wake_word_service(
@@ -68,19 +97,116 @@ def register_wake_word_service(
     return detector
 
 
+def register_speech_services(
+    kernel: JarvisKernel,
+    storage: StorageContainer,
+    bus: EventBus,
+    security: SecurityRuntime,
+    *,
+    config: VoiceRuntimeConfig | None = None,
+    wake_detector: MultiWakeWordDetector | None = None,
+    personality: PersonalityEngine | None = None,
+    stt_provider: BaseSTTProvider | None = None,
+    register_default_tts_providers: bool = True,
+) -> VoiceSpeechServices:
+    """Wires Streaming STT, ElevenLabs/Piper TTS Router, and F9 Interruption Controller (Layer 5)."""
+    cfg = config or VoiceRuntimeConfig()
+    stt = StreamingSTTService(
+        provider=stt_provider or FasterWhisperSTTProvider(model_size=cfg.whisper_model_size),
+        vad=EnergyVAD(aggressiveness=cfg.wake_word_config.vad_aggressiveness),
+    )
+    tts = VoiceTTSRouter(
+        settings=storage.settings,
+        bus=bus,
+        config=cfg,
+        lockdown=security.lockdown,
+    )
+    if register_default_tts_providers:
+        tts.register_provider(
+            ElevenLabsTTSProvider(
+                api_key=cfg.elevenlabs_api_key,
+                default_voice_id=cfg.elevenlabs_voice_id,
+            )
+        )
+        tts.register_provider(PiperLocalTTSProvider(voice_model=cfg.piper_voice_model))
+
+    interruption = VoiceInterruptionController(
+        tts=tts,
+        bus=bus,
+        wake_detector=wake_detector,
+        personality=personality,
+    )
+
+    kernel.register_service(
+        ServiceDescriptor(
+            name="voice_stt_service",
+            layer=KernelLayer.INTEGRATIONS,
+            dependencies=("event_bus",),
+            required=False,
+            description="Streaming faster-whisper STT service with VAD natural-pause endpointing.",
+            startup=stt.start,
+            shutdown=stt.stop,
+            health_check=stt.health_check,
+        )
+    )
+    kernel.register_service(
+        ServiceDescriptor(
+            name="voice_tts_router",
+            layer=KernelLayer.INTEGRATIONS,
+            dependencies=("storage_database", "event_bus", "security_runtime"),
+            required=False,
+            description="Provider-agnostic streaming TTS router (ElevenLabs primary + Piper British fallback).",
+            startup=tts.start,
+            shutdown=tts.stop,
+            health_check=tts.health_check,
+        )
+    )
+    kernel.register_service(
+        ServiceDescriptor(
+            name="voice_interruption_controller",
+            layer=KernelLayer.INTEGRATIONS,
+            dependencies=("voice_tts_router", "event_bus"),
+            required=False,
+            description="Instant F9, voice barge-in, and 'Stand down' speech interruption controller.",
+            startup=interruption.start,
+            shutdown=interruption.stop,
+            health_check=interruption.health_check,
+        )
+    )
+    return VoiceSpeechServices(stt=stt, tts=tts, interruption=interruption)
+
+
 __all__ = [
     "AudioDeviceInfo",
     "AudioDeviceKind",
     "AudioFrame",
+    "AudioOutputChunk",
+    "AudioSinkCallback",
+    "BaseSTTProvider",
+    "BaseTTSProvider",
+    "ElevenLabsTTSProvider",
     "EnergyVAD",
+    "FasterWhisperSTTProvider",
     "HybridKeywordWakeScorer",
+    "InterruptionRecord",
     "MultiWakeWordDetector",
     "OpenWakeWordAdapter",
+    "PiperLocalTTSProvider",
+    "STTProviderError",
+    "SpeechSynthesisResult",
+    "StreamingSTTService",
+    "TTSProviderError",
+    "TranscriptChunk",
     "VADFrameResult",
+    "VoiceInterruptionController",
     "VoiceRuntimeConfig",
+    "VoiceSpeechServices",
+    "VoiceTTSRouter",
     "WakeWordDetection",
     "WakeWordScore",
     "WakeWordScorer",
     "compute_pcm16_features",
+    "register_speech_services",
     "register_wake_word_service",
+    "split_speech_segments",
 ]
