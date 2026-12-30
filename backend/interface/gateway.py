@@ -55,6 +55,7 @@ from .models import (
     RecentActivityItem,
     SituationalState,
 )
+from .workspaces import WorkspaceDataService, WorkspaceSnapshot
 
 _HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 _ALLOWED_LOCAL_ORIGINS = frozenset(
@@ -297,6 +298,15 @@ class CommandDeckGateway:
         self._circumstance_engine = circumstance_engine
 
         self.hub = DeckTelemetryHub(bus)
+        self.workspaces = WorkspaceDataService(
+            storage=storage,
+            security=security,
+            agents=agents,
+            personality=personality,
+            voice_pipeline=voice_pipeline,
+            ambient_buffer=ambient_buffer,
+            circumstance_engine=circumstance_engine,
+        )
         self._visual_state = DeckVisualState()
         self._situational = SituationalState()
         self._feed_widgets: dict[str, FeedWidgetStatus] = {
@@ -852,6 +862,36 @@ class CommandDeckGateway:
                     data=outcome.model_dump(mode="json"),
                 )
 
+            if cmd_type == DeckCommandType.FETCH_WORKSPACE:
+                slug = str(payload.get("slug") or self._visual_state.active_workspace_slug)
+                snap = await self.workspaces.get_snapshot(slug, feed_widgets=self._feed_widgets)
+                return DeckCommandResult(
+                    command_id=command.command_id,
+                    command_type=cmd_type,
+                    succeeded=True,
+                    message=snap.summary,
+                    data=snap.model_dump(mode="json"),
+                )
+
+            if cmd_type == DeckCommandType.WORKSPACE_ACTION:
+                slug = str(payload["slug"])
+                action = str(payload["action"])
+                action_payload = dict(payload.get("payload") or {})
+                result = await self.workspaces.execute_action(
+                    slug, action, action_payload, actor=command.actor
+                )
+                self._situational.stimulus_energy = 0.72
+                self._situational.stimulus_source = f"workspace:{slug}:{action}"
+                await self.broadcast_telemetry_frame()
+                return DeckCommandResult(
+                    command_id=command.command_id,
+                    command_type=cmd_type,
+                    succeeded=bool(result.get("succeeded", True)),
+                    message=str(result.get("summary", f"Executed {slug}.{action}")),
+                    data=result,
+                    error=result.get("error"),
+                )
+
             return DeckCommandResult(
                 command_id=command.command_id,
                 command_type=cmd_type,
@@ -920,6 +960,32 @@ def attach_interface_routes(app: Any, gateway: CommandDeckGateway) -> None:
     async def deck_command(request: Request, body: dict[str, Any]) -> dict[str, Any]:
         _check_local_host(request.client.host if request.client else None)
         cmd = DeckClientCommand.model_validate(body)
+        res = await gateway.handle_command(cmd)
+        return res.model_dump(mode="json")
+
+    @app.get("/api/v1/deck/workspace/{slug}")
+    async def deck_workspace_snapshot(slug: str, request: Request) -> dict[str, Any]:
+        _check_local_host(request.client.host if request.client else None)
+        try:
+            snap = await gateway.workspaces.get_snapshot(slug, feed_widgets=gateway._feed_widgets)
+            return snap.model_dump(mode="json")
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/v1/deck/workspace/{slug}/action")
+    async def deck_workspace_action(
+        slug: str, request: Request, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        _check_local_host(request.client.host if request.client else None)
+        cmd = DeckClientCommand(
+            command_type=DeckCommandType.WORKSPACE_ACTION,
+            actor=str(body.get("actor", "local_owner")),
+            payload={
+                "slug": slug,
+                "action": str(body.get("action", "")),
+                "payload": dict(body.get("payload") or {}),
+            },
+        )
         res = await gateway.handle_command(cmd)
         return res.model_dump(mode="json")
 

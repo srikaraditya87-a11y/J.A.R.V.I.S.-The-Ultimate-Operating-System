@@ -32,6 +32,7 @@ from .models import (
     SituationalState,
 )
 from .server import JarvisAppConfig, JarvisApplication, create_fastapi_app
+from .workspaces import WorkspaceDataService, WorkspaceSnapshot
 
 __all__ = [
     "AgentMatrixRow",
@@ -54,6 +55,8 @@ __all__ = [
     "OrchestratorStepItem",
     "RecentActivityItem",
     "SituationalState",
+    "WorkspaceDataService",
+    "WorkspaceSnapshot",
     "attach_interface_routes",
     "create_fastapi_app",
     "default_honest_feed_widgets",

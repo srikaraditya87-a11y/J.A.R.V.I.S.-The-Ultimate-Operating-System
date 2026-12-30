@@ -7,8 +7,14 @@ import type {
   ChatEntry,
   DeckMode,
   DeckTelemetryFrame,
+  WorkspaceSnapshot,
 } from "../lib/deckTypes";
-import { LocalDeckSocketClient, postDeckCommand } from "../lib/wsClient";
+import {
+  fetchWorkspaceSnapshot,
+  LocalDeckSocketClient,
+  postDeckCommand,
+  postWorkspaceAction,
+} from "../lib/wsClient";
 import { AgentMatrixPanel } from "./AgentMatrixPanel";
 import { BottomStatusStrip } from "./BottomStatusStrip";
 import { CommandDeckDock } from "./CommandDeckDock";
@@ -18,6 +24,7 @@ import { NeuralNetworkCanvas, type StimulusPulseSignal } from "./NeuralNetworkCa
 import { OrbitalTelemetryCards } from "./OrbitalTelemetryCards";
 import { SecurityAirlockCard } from "./SecurityAirlockCard";
 import { TopStatusCapsule } from "./TopStatusCapsule";
+import { WorkspaceStageOverlay } from "./workspaces/WorkspaceStageOverlay";
 
 async function invokeTauriSurface(reason: string): Promise<void> {
   const win = window as unknown as {
@@ -44,6 +51,9 @@ export function CommandDeckChrome() {
   const [localCenterpiece, setLocalCenterpiece] = useState<CenterpieceView>("neural_network");
   const [chatHistory, setChatHistory] = useState<ChatEntry[]>([]);
   const [traceLines, setTraceLines] = useState<string[]>([]);
+  const [activeSlug, setActiveSlug] = useState<string>("command_deck");
+  const [workspaceSnap, setWorkspaceSnap] = useState<WorkspaceSnapshot | null>(null);
+  const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const [pulseSignal, setPulseSignal] = useState<StimulusPulseSignal>({
     seq: 0,
     strength: 0.2,
@@ -58,6 +68,37 @@ export function CommandDeckChrome() {
     setLocalEnergy((prev) => Math.min(1.0, Math.max(prev, strength)));
     setPulseSignal({ seq: pulseSeqRef.current, strength, shockwave });
   }, []);
+
+  const loadWorkspace = useCallback(async (slug: string) => {
+    setActiveSlug(slug);
+    if (slug === "command_deck" || slug === "globe_3d") {
+      setWorkspaceSnap(null);
+      return;
+    }
+    setWorkspaceLoading(true);
+    try {
+      const snap = await fetchWorkspaceSnapshot(slug);
+      setWorkspaceSnap(snap);
+    } catch {
+      setWorkspaceSnap(null);
+    } finally {
+      setWorkspaceLoading(false);
+    }
+  }, []);
+
+  const handleWorkspaceAction = useCallback(
+    async (action: string, payload: Record<string, unknown> = {}) => {
+      fireStimulus(0.72, true);
+      try {
+        const res = await postWorkspaceAction(activeSlug, action, payload);
+        await loadWorkspace(activeSlug);
+        return res;
+      } catch {
+        return null;
+      }
+    },
+    [activeSlug, fireStimulus, loadWorkspace]
+  );
 
   useEffect(() => {
     const client = new LocalDeckSocketClient({
@@ -295,6 +336,7 @@ export function CommandDeckChrome() {
         manualLayoutLocked={visual?.manual_layout_locked ?? false}
         onSelectWorkspace={(slug) => {
           if (slug === "globe_3d") setLocalCenterpiece("earth_globe");
+          void loadWorkspace(slug);
           fireStimulus(0.55, true);
           void dispatchCommand("switch_workspace", { workspace_slug: slug });
         }}
@@ -302,6 +344,22 @@ export function CommandDeckChrome() {
           if (hovered) fireStimulus(0.38, false);
           void dispatchCommand("hover_reveal", { hovered });
         }}
+      />
+
+      <WorkspaceStageOverlay
+        slug={activeSlug}
+        snapshot={workspaceSnap}
+        loading={workspaceLoading}
+        telemetry={telemetry}
+        accentHex={accentHex}
+        chatHistory={chatHistory}
+        onCloseToStage={() => {
+          void loadWorkspace("command_deck");
+          void dispatchCommand("switch_workspace", { workspace_slug: "command_deck" });
+        }}
+        onSubmitCommand={submitUtterance}
+        onAction={handleWorkspaceAction}
+        onDecideApproval={handleDecideApproval}
       />
 
       <AgentMatrixPanel

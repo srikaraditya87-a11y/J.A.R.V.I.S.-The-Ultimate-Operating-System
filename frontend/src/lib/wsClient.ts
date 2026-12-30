@@ -1,4 +1,9 @@
-import type { AutoSurfacePayload, DeckTelemetryFrame, DeckWSMessage } from "./deckTypes";
+import type {
+  AutoSurfacePayload,
+  DeckTelemetryFrame,
+  DeckWSMessage,
+  WorkspaceSnapshot,
+} from "./deckTypes";
 
 export const LOCAL_API_BASE = "http://127.0.0.1:8000";
 export const LOCAL_WS_URL = "ws://127.0.0.1:8000/ws/v1/deck";
@@ -126,6 +131,33 @@ export async function postDeckCommand(
   });
   if (!res.ok) {
     throw new Error(`Command '${commandType}' failed (${res.status})`);
+  }
+  return (await res.json()) as Record<string, unknown>;
+}
+
+export async function fetchWorkspaceSnapshot(slug: string): Promise<WorkspaceSnapshot> {
+  const res = await fetch(`${LOCAL_API_BASE}/api/v1/deck/workspace/${encodeURIComponent(slug)}`);
+  if (!res.ok) {
+    throw new Error(`Workspace '${slug}' failed (${res.status})`);
+  }
+  return (await res.json()) as WorkspaceSnapshot;
+}
+
+export async function postWorkspaceAction(
+  slug: string,
+  action: string,
+  payload: Record<string, unknown> = {}
+): Promise<Record<string, unknown>> {
+  const res = await fetch(
+    `${LOCAL_API_BASE}/api/v1/deck/workspace/${encodeURIComponent(slug)}/action`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ actor: "local_owner", action, payload }),
+    }
+  );
+  if (!res.ok) {
+    throw new Error(`Workspace action '${slug}.${action}' failed (${res.status})`);
   }
   return (await res.json()) as Record<string, unknown>;
 }

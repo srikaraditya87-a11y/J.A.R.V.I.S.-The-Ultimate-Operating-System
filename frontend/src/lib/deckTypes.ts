@@ -111,6 +111,16 @@ export interface ChatEntry {
   timestamp: string;
 }
 
+export interface WorkspaceSnapshot {
+  slug: string;
+  title: string;
+  pillar: string;
+  summary: string;
+  data: Record<string, unknown>;
+  actions_available: string[];
+  generated_at: string;
+}
+
 export interface AutoSurfacePayload {
   reason: string;
   target_mode: DeckMode;

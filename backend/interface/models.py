@@ -57,6 +57,8 @@ class DeckCommandType(StrEnum):
     HOVER_REVEAL = "hover_reveal"
     INJECT_STIMULUS = "inject_stimulus"
     SET_CIRCUMSTANCE = "set_circumstance"
+    FETCH_WORKSPACE = "fetch_workspace"
+    WORKSPACE_ACTION = "workspace_action"
 
 
 class FeedWidgetStatus(BaseModel):
