@@ -16,6 +16,7 @@ from .agent_repo import AgentRegistrationRecord, AgentRegistryRepository
 from .crypto import CredentialVault, VaultRecordMeta, VaultSecurityError
 from .database import DatabaseManager
 from .migrations import SchemaMigrationManager
+from .model_repo import ModelExecutionEntry, ModelExecutionRepository
 from .repositories import (
     ApprovalRepository,
     AuditRepository,
@@ -38,6 +39,7 @@ class StorageContainer:
     audit: AuditRepository
     settings: SettingsRepository
     agents: AgentRegistryRepository
+    model_executions: ModelExecutionRepository
 
 
 def register_storage_services(
@@ -91,6 +93,7 @@ def register_storage_services(
         audit=AuditRepository(db),
         settings=SettingsRepository(db),
         agents=AgentRegistryRepository(db),
+        model_executions=ModelExecutionRepository(db),
     )
 
 
@@ -105,6 +108,8 @@ __all__ = [
     "EMBEDDING_DIMENSION",
     "LocalVectorStore",
     "MemoryRepository",
+    "ModelExecutionEntry",
+    "ModelExecutionRepository",
     "SchemaMigrationManager",
     "SettingsRepository",
     "StorageContainer",
