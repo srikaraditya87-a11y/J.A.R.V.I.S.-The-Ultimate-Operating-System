@@ -1,4 +1,4 @@
-"""Layer 6: Command Deck Gateway — Local WebSocket Telemetry & REST Interface.
+"""Layer 6: Command Deck Gateway — Local WebSocket Telemetry, Situational State & REST Interface.
 
 Dependency rule: Layer 6 (INTERFACE) is the top backend layer and may import downward
 from Layers 0–5 without circular imports.
@@ -17,19 +17,27 @@ from backend.storage import StorageContainer
 from backend.voice import VoiceInterruptionController, VoicePipelineCoordinator
 
 from .gateway import (
+    HUD_WORKSPACES_17,
     CommandDeckGateway,
     DeckTelemetryHub,
     attach_interface_routes,
     default_honest_feed_widgets,
 )
 from .models import (
+    AgentMatrixRow,
+    AgentMatrixStatus,
+    CenterpieceView,
+    CircumstancePosture,
     DeckClientCommand,
     DeckCommandResult,
     DeckCommandType,
+    DeckMode,
     DeckTelemetryFrame,
     DeckVisualState,
     DeckWSMessage,
     FeedWidgetStatus,
+    RecentActivityItem,
+    SituationalState,
 )
 
 
@@ -69,7 +77,7 @@ def register_interface_gateway_service(
             layer=KernelLayer.INTERFACE,
             dependencies=tuple(deps),
             required=False,
-            description="Local-only WebSocket telemetry hub and REST controller for the 3D Command Deck.",
+            description="Local-only WebSocket telemetry hub, situational state & auto-reveal HUD gateway.",
             startup=gateway.start,
             shutdown=gateway.stop,
             health_check=gateway.health_check,
@@ -79,15 +87,23 @@ def register_interface_gateway_service(
 
 
 __all__ = [
+    "AgentMatrixRow",
+    "AgentMatrixStatus",
+    "CenterpieceView",
+    "CircumstancePosture",
     "CommandDeckGateway",
     "DeckClientCommand",
     "DeckCommandResult",
     "DeckCommandType",
+    "DeckMode",
     "DeckTelemetryFrame",
     "DeckTelemetryHub",
     "DeckVisualState",
     "DeckWSMessage",
     "FeedWidgetStatus",
+    "HUD_WORKSPACES_17",
+    "RecentActivityItem",
+    "SituationalState",
     "attach_interface_routes",
     "default_honest_feed_widgets",
     "register_interface_gateway_service",

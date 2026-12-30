@@ -4,7 +4,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "J.A.R.V.I.S. — Command Deck",
-  description: "Local-first 3D intelligent computing environment.",
+  description: "Local-first reactive 3D intelligent computing environment.",
 };
 
 export default function RootLayout({

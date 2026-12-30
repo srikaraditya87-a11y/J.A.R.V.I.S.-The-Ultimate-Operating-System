@@ -1,6 +1,6 @@
 import React from "react";
-import { CommandDeckShell } from "../components/CommandDeckShell";
+import { CommandDeckChrome } from "../components/CommandDeckChrome";
 
 export default function HomePage() {
-  return <CommandDeckShell />;
+  return <CommandDeckChrome />;
 }

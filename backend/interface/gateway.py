@@ -3,20 +3,24 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 import os
 from pathlib import Path
 import platform
 import re
 import shutil
+import time
 from typing import Any
 from uuid import UUID
 
 from jarvis_contracts import (
+    AgentDomain,
     ConversationMode,
     DataFreshness,
     DeckLayoutSnapshot,
     FeatureFlag,
     InterruptSource,
+    TaskState,
     VisualEnvironment,
     WorkspaceId,
 )
@@ -30,13 +34,20 @@ from backend.storage import StorageContainer
 from backend.voice import VoiceInterruptionController, VoicePipelineCoordinator
 
 from .models import (
+    AgentMatrixRow,
+    AgentMatrixStatus,
+    CenterpieceView,
+    CircumstancePosture,
     DeckClientCommand,
     DeckCommandResult,
     DeckCommandType,
+    DeckMode,
     DeckTelemetryFrame,
     DeckVisualState,
     DeckWSMessage,
     FeedWidgetStatus,
+    RecentActivityItem,
+    SituationalState,
 )
 
 _HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -51,6 +62,36 @@ _ALLOWED_LOCAL_ORIGINS = frozenset(
     }
 )
 _ALLOWED_LOCAL_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+
+# 17 HUD workspace catalog items mapped to their 4 Focus-mode pillars
+HUD_WORKSPACES_17: tuple[dict[str, str], ...] = (
+    {"slug": "command_deck", "label": "Command Deck", "pillar": "KERNEL", "workspace_id": "home"},
+    {"slug": "cognitive_chat", "label": "Cognitive Chat", "pillar": "MIND", "workspace_id": "home"},
+    {"slug": "live_agent_matrix", "label": "Live Agent Matrix", "pillar": "KERNEL", "workspace_id": "home"},
+    {"slug": "globe_3d", "label": "3D Globe", "pillar": "WORLD", "workspace_id": "home"},
+    {"slug": "news", "label": "News", "pillar": "WORLD", "workspace_id": "home"},
+    {"slug": "markets", "label": "Markets", "pillar": "WORLD", "workspace_id": "home"},
+    {"slug": "research", "label": "Research", "pillar": "MIND", "workspace_id": "home"},
+    {"slug": "memory_vault", "label": "Memory Vault", "pillar": "MIND", "workspace_id": "home"},
+    {"slug": "custom_commands", "label": "Custom Commands", "pillar": "KERNEL", "workspace_id": "home"},
+    {"slug": "reports", "label": "Reports", "pillar": "MIND", "workspace_id": "home"},
+    {"slug": "comms_calendar", "label": "Comms & Calendar", "pillar": "LIFE", "workspace_id": "home"},
+    {"slug": "web_media", "label": "Web & Media", "pillar": "WORLD", "workspace_id": "home"},
+    {"slug": "engineering_workshop", "label": "Engineering", "pillar": "KERNEL", "workspace_id": "home"},
+    {"slug": "coding_studio", "label": "Coding Studio", "pillar": "KERNEL", "workspace_id": "home"},
+    {"slug": "sports_live", "label": "Universal Sports", "pillar": "WORLD", "workspace_id": "home"},
+    {"slug": "security_airlock", "label": "Security Airlock", "pillar": "KERNEL", "workspace_id": "home"},
+    {"slug": "settings", "label": "Settings", "pillar": "LIFE", "workspace_id": "home"},
+)
+
+_ORDERED_AGENT_DOMAINS: tuple[AgentDomain, ...] = tuple(AgentDomain)
+
+
+def _resolve_workspace_id(raw_value: str) -> WorkspaceId:
+    try:
+        return WorkspaceId(raw_value)
+    except ValueError:
+        return WorkspaceId.HOME
 
 
 def _collect_live_host_vitals() -> dict[str, Any]:
@@ -84,7 +125,7 @@ def _collect_live_host_vitals() -> dict[str, Any]:
 
 
 def default_honest_feed_widgets() -> list[FeedWidgetStatus]:
-    """Baseline Command Deck HUD widgets — honestly UNAVAILABLE until Phase 10 connectors push live ticks."""
+    """Baseline HUD widgets — strictly UNAVAILABLE until live connectors push verified ticks."""
     return [
         FeedWidgetStatus(
             widget_id="weather_hyderabad",
@@ -118,7 +159,7 @@ def default_honest_feed_widgets() -> list[FeedWidgetStatus]:
 
 
 class DeckTelemetryHub:
-    """Fan-out pub/sub hub bridging Layer 2 EventBus streams to WebSocket Deck clients."""
+    """Fan-out pub/sub hub bridging all 5 Layer 2 EventBus streams + auto-surface signals to WebSockets."""
 
     def __init__(self, bus: EventBus, *, max_client_queue: int = 256) -> None:
         self._bus = bus
@@ -196,12 +237,33 @@ class DeckTelemetryHub:
                         },
                     )
                     await self.broadcast(msg)
+
+                    # Auto-surface HUD and inject neural stimulus on voice wake or Home Arrival
+                    if bus_event.event_type in {"wake_word.detected", "deck.home_arrival"}:
+                        target_mode = (
+                            DeckMode.COMMAND_DECK.value
+                            if bus_event.event_type == "deck.home_arrival"
+                            else DeckMode.COMMAND_DECK.value
+                        )
+                        await self.broadcast(
+                            DeckWSMessage(
+                                message_type="auto_surface",
+                                channel="deck.window",
+                                payload={
+                                    "reason": bus_event.event_type,
+                                    "target_mode": target_mode,
+                                    "fullscreen": bus_event.event_type == "deck.home_arrival",
+                                    "stimulus_energy": 0.92,
+                                    "trigger": bus_event.payload.get("trigger", bus_event.event_type),
+                                },
+                            )
+                        )
         except asyncio.CancelledError:
             return
 
 
 class CommandDeckGateway:
-    """Layer 6 API and WebSocket coordinator for the 3D Command Deck."""
+    """Layer 6 API and WebSocket coordinator for the Vibrating 3D Command Deck."""
 
     def __init__(
         self,
@@ -226,29 +288,52 @@ class CommandDeckGateway:
 
         self.hub = DeckTelemetryHub(bus)
         self._visual_state = DeckVisualState()
+        self._situational = SituationalState()
         self._feed_widgets: dict[str, FeedWidgetStatus] = {
             w.widget_id: w for w in default_honest_feed_widgets()
         }
+        self._boot_monotonic: float = time.monotonic()
         self._started = False
 
     @property
     def visual_state(self) -> DeckVisualState:
         return self._visual_state
 
+    @property
+    def situational_state(self) -> SituationalState:
+        return self._situational
+
     async def start(self) -> None:
+        self._boot_monotonic = time.monotonic()
+
         saved_state = await self._storage.settings.get_setting("deck.active_state")
         if isinstance(saved_state, dict):
             try:
                 if "environment" in saved_state:
                     self._visual_state.environment = VisualEnvironment(saved_state["environment"])
                 if "workspace" in saved_state:
-                    self._visual_state.active_workspace = WorkspaceId(saved_state["workspace"])
+                    self._visual_state.active_workspace = _resolve_workspace_id(saved_state["workspace"])
+                if "workspace_slug" in saved_state:
+                    self._visual_state.active_workspace_slug = str(saved_state["workspace_slug"])
+                if "deck_mode" in saved_state:
+                    self._visual_state.deck_mode = DeckMode(saved_state["deck_mode"])
+                if "centerpiece" in saved_state:
+                    self._visual_state.centerpiece = CenterpieceView(saved_state["centerpiece"])
             except ValueError:
                 pass
 
         saved_theme = await self._storage.settings.get_setting("deck.theme")
         if isinstance(saved_theme, dict) and isinstance(saved_theme.get("accent_hex"), str):
             self._visual_state.accent_hex = saved_theme["accent_hex"]
+
+        saved_ambient = await self._storage.settings.get_setting("situational.ambient_buffer")
+        if isinstance(saved_ambient, dict):
+            if "enabled" in saved_ambient:
+                self._situational.ambient_buffer_enabled = bool(saved_ambient["enabled"])
+            if "window_seconds" in saved_ambient:
+                self._situational.ambient_window_seconds = max(
+                    15, min(60, int(saved_ambient["window_seconds"]))
+                )
 
         active_layout_id = await self._storage.settings.get_setting("deck.active_layout_id")
         if active_layout_id:
@@ -275,8 +360,8 @@ class CommandDeckGateway:
         return (
             True,
             f"CommandDeckGateway active (clients={self.hub.client_count}, "
-            f"workspace={self._visual_state.active_workspace.value}, "
-            f"env={self._visual_state.environment.value}).",
+            f"mode={self._visual_state.deck_mode.value}, "
+            f"posture={self._situational.posture.value}).",
         )
 
     def update_feed_widget(self, widget: FeedWidgetStatus) -> None:
@@ -284,8 +369,12 @@ class CommandDeckGateway:
 
     def list_catalog(self) -> dict[str, Any]:
         return {
-            "workspaces": [w.value for w in WorkspaceId],
+            "workspaces_17": list(HUD_WORKSPACES_17),
+            "pillars": ["KERNEL", "MIND", "WORLD", "LIFE"],
+            "deck_modes": [m.value for m in DeckMode],
+            "centerpieces": [c.value for c in CenterpieceView],
             "environments": [e.value for e in VisualEnvironment],
+            "circumstances": [p.value for p in CircumstancePosture],
             "conversation_modes": [m.value for m in ConversationMode],
             "feature_flags": {
                 flag.value: enabled
@@ -293,11 +382,58 @@ class CommandDeckGateway:
             },
         }
 
+    async def _build_agent_matrix(self, incomplete_tasks: list[Any]) -> tuple[list[AgentMatrixRow], int]:
+        running_by_agent: dict[AgentDomain, int] = {}
+        waiting_by_agent: dict[AgentDomain, int] = {}
+        for task in incomplete_tasks:
+            if task.state in {TaskState.RUNNING, TaskState.QUEUED}:
+                running_by_agent[task.owner_agent] = running_by_agent.get(task.owner_agent, 0) + 1
+            elif task.state == TaskState.WAITING_FOR_APPROVAL:
+                waiting_by_agent[task.owner_agent] = waiting_by_agent.get(task.owner_agent, 0) + 1
+
+        registered_map = {}
+        if self._agents is not None:
+            for desc in self._agents.list_registered_agents():
+                registered_map[desc.agent_id] = desc.display_name
+
+        rows: list[AgentMatrixRow] = []
+        active_count = 0
+        for idx, domain in enumerate(_ORDERED_AGENT_DOMAINS, start=1):
+            run_cnt = running_by_agent.get(domain, 0)
+            wait_cnt = waiting_by_agent.get(domain, 0)
+            if run_cnt > 0:
+                status = AgentMatrixStatus.EXECUTING
+                level = min(1.0, 0.55 + run_cnt * 0.2)
+                active_count += 1
+            elif wait_cnt > 0:
+                status = AgentMatrixStatus.LISTENING
+                level = 0.35
+                active_count += 1
+            else:
+                status = AgentMatrixStatus.IDLE
+                level = 0.05
+
+            display = registered_map.get(domain, domain.value.replace("_", " ").title())
+            rows.append(
+                AgentMatrixRow(
+                    index=idx,
+                    agent_id=domain,
+                    display_name=display,
+                    status=status,
+                    active_task_count=run_cnt + wait_cnt,
+                    activity_level=round(level, 2),
+                )
+            )
+        return rows, active_count
+
     async def build_telemetry_frame(self) -> DeckTelemetryFrame:
         health = await self._kernel.health_snapshot()
         incomplete_tasks = await self._storage.tasks.list_incomplete()
         pending_approvals = await self._storage.approvals.list_pending()
+        recent_audits = await self._storage.audit.list_recent(limit=8)
         vitals = await asyncio.to_thread(_collect_live_host_vitals)
+
+        matrix_rows, active_agents_count = await self._build_agent_matrix(incomplete_tasks)
 
         conv_mode = (
             self._personality.conversation_mode
@@ -311,9 +447,22 @@ class CommandDeckGateway:
         )
         agent_count = len(self._agents.list_registered_agents()) if self._agents is not None else 0
 
+        recent_activity = [
+            RecentActivityItem(
+                activity_id=str(ev.event_id),
+                title=f"{ev.action} ({ev.resource})",
+                category=ev.agent_id.value if ev.agent_id else "system",
+                outcome=ev.outcome,
+                timestamp=ev.timestamp,
+            )
+            for ev in recent_audits[:6]
+        ]
+
         return DeckTelemetryFrame(
             kernel_status=health.overall_status.value,
+            uptime_seconds=max(0, int(time.monotonic() - self._boot_monotonic)),
             visual_state=self._visual_state.model_copy(deep=True),
+            situational=self._situational.model_copy(deep=True),
             conversation_mode=conv_mode,
             voice_state=voice_state,
             lockdown_active=self._security.lockdown.is_active,
@@ -329,6 +478,9 @@ class CommandDeckGateway:
             active_tasks_count=len(incomplete_tasks),
             pending_approvals_count=len(pending_approvals),
             registered_agents_count=agent_count,
+            active_agents_count=active_agents_count,
+            agents_matrix=matrix_rows,
+            recent_activity=recent_activity,
             feed_widgets=list(self._feed_widgets.values()),
         )
 
@@ -357,16 +509,26 @@ class CommandDeckGateway:
                         message="Automatic workspace switch blocked: manual layout lock is enabled.",
                         error="manual_layout_locked",
                     )
-                ws = WorkspaceId(str(payload["workspace"]))
-                self._visual_state.active_workspace = ws
+                slug = str(payload.get("workspace_slug") or payload.get("workspace") or "command_deck")
+                self._visual_state.active_workspace_slug = slug
+                self._visual_state.active_workspace = _resolve_workspace_id(
+                    str(payload.get("workspace", slug))
+                )
+                if slug == "globe_3d":
+                    self._visual_state.centerpiece = CenterpieceView.EARTH_GLOBE
+                elif slug == "command_deck":
+                    self._visual_state.deck_mode = DeckMode.COMMAND_DECK
                 await self._persist_visual_state()
                 await self.broadcast_telemetry_frame()
                 return DeckCommandResult(
                     command_id=command.command_id,
                     command_type=cmd_type,
                     succeeded=True,
-                    message=f"Active workspace switched to '{ws.value}'.",
-                    data={"workspace": ws.value},
+                    message=f"Active workspace switched to '{slug}'.",
+                    data={
+                        "workspace": self._visual_state.active_workspace.value,
+                        "workspace_slug": slug,
+                    },
                 )
 
             if cmd_type == DeckCommandType.SWITCH_ENVIRONMENT:
@@ -390,6 +552,126 @@ class CommandDeckGateway:
                     data={"environment": env.value},
                 )
 
+            if cmd_type == DeckCommandType.SET_DECK_MODE:
+                mode = DeckMode(str(payload["deck_mode"]))
+                self._visual_state.deck_mode = mode
+                await self._persist_visual_state()
+                await self.broadcast_telemetry_frame()
+                return DeckCommandResult(
+                    command_id=command.command_id,
+                    command_type=cmd_type,
+                    succeeded=True,
+                    message=f"Deck view switched to '{mode.value}'.",
+                    data={"deck_mode": mode.value},
+                )
+
+            if cmd_type == DeckCommandType.SET_CENTERPIECE:
+                view = CenterpieceView(str(payload["centerpiece"]))
+                self._visual_state.centerpiece = view
+                await self._persist_visual_state()
+                await self.broadcast_telemetry_frame()
+                return DeckCommandResult(
+                    command_id=command.command_id,
+                    command_type=cmd_type,
+                    succeeded=True,
+                    message=f"3D centerpiece switched to '{view.value}'.",
+                    data={"centerpiece": view.value},
+                )
+
+            if cmd_type == DeckCommandType.HOVER_REVEAL:
+                hovered = bool(payload.get("hovered", True))
+                self._visual_state.hovered = hovered
+                if hovered:
+                    self._situational.stimulus_energy = max(self._situational.stimulus_energy, 0.45)
+                    self._situational.stimulus_source = "pointer_hover"
+                elif not self._visual_state.manual_layout_locked and bool(payload.get("collapse_on_leave", False)):
+                    self._visual_state.deck_mode = DeckMode.FOCUS_NEURAL
+                await self.broadcast_telemetry_frame()
+                return DeckCommandResult(
+                    command_id=command.command_id,
+                    command_type=cmd_type,
+                    succeeded=True,
+                    message=f"Hover state updated (hovered={hovered}).",
+                    data={"hovered": hovered, "deck_mode": self._visual_state.deck_mode.value},
+                )
+
+            if cmd_type == DeckCommandType.INJECT_STIMULUS:
+                energy = max(0.0, min(1.0, float(payload.get("energy", 0.65))))
+                source = str(payload.get("source", "user_stimulus"))
+                self._situational.stimulus_energy = round(energy, 3)
+                self._situational.stimulus_source = source
+                self._situational.updated_at = datetime.now(UTC)
+                await self.broadcast_telemetry_frame()
+                return DeckCommandResult(
+                    command_id=command.command_id,
+                    command_type=cmd_type,
+                    succeeded=True,
+                    message=f"Stimulus pulse injected ({source}, energy={energy:.2f}).",
+                    data={"energy": self._situational.stimulus_energy, "source": source},
+                )
+
+            if cmd_type == DeckCommandType.TOGGLE_AMBIENT_BUFFER:
+                enabled = (
+                    bool(payload["enabled"])
+                    if "enabled" in payload
+                    else not self._situational.ambient_buffer_enabled
+                )
+                win_sec = int(payload.get("window_seconds", self._situational.ambient_window_seconds))
+                self._situational.ambient_buffer_enabled = enabled
+                self._situational.ambient_window_seconds = max(15, min(60, win_sec))
+                await self._storage.settings.set_setting(
+                    "situational.ambient_buffer",
+                    {
+                        "enabled": self._situational.ambient_buffer_enabled,
+                        "window_seconds": self._situational.ambient_window_seconds,
+                    },
+                )
+                await self.broadcast_telemetry_frame()
+                return DeckCommandResult(
+                    command_id=command.command_id,
+                    command_type=cmd_type,
+                    succeeded=True,
+                    message=(
+                        f"Pre-wake ambient RAM buffer {'enabled' if enabled else 'purged & disabled'} "
+                        f"({self._situational.ambient_window_seconds}s)."
+                    ),
+                    data={
+                        "ambient_buffer_enabled": self._situational.ambient_buffer_enabled,
+                        "ambient_window_seconds": self._situational.ambient_window_seconds,
+                    },
+                )
+
+            if cmd_type == DeckCommandType.TOGGLE_CAMERA:
+                enabled = (
+                    bool(payload["enabled"])
+                    if "enabled" in payload
+                    else not self._situational.camera_enabled
+                )
+                self._situational.camera_enabled = enabled
+                await self.broadcast_telemetry_frame()
+                return DeckCommandResult(
+                    command_id=command.command_id,
+                    command_type=cmd_type,
+                    succeeded=True,
+                    message=f"Camera indicator set to {'ON' if enabled else 'OFF'}.",
+                    data={"camera_enabled": enabled},
+                )
+
+            if cmd_type == DeckCommandType.SET_CIRCUMSTANCE:
+                posture = CircumstancePosture(str(payload["posture"]))
+                self._situational.posture = posture
+                if "proactive_brief" in payload:
+                    self._situational.proactive_brief = str(payload["proactive_brief"])
+                self._situational.updated_at = datetime.now(UTC)
+                await self.broadcast_telemetry_frame()
+                return DeckCommandResult(
+                    command_id=command.command_id,
+                    command_type=cmd_type,
+                    succeeded=True,
+                    message=f"Situational posture adapted to '{posture.value}'.",
+                    data=self._situational.model_dump(mode="json"),
+                )
+
             if cmd_type == DeckCommandType.SET_THEME:
                 accent = str(payload.get("accent_hex", "")).strip()
                 if not _HEX_COLOR_RE.match(accent):
@@ -401,10 +683,7 @@ class CommandDeckGateway:
                     self._visual_state.high_contrast = bool(payload["high_contrast"])
                 await self._storage.settings.set_setting(
                     "deck.theme",
-                    {
-                        "background_hex": "#000000",
-                        "accent_hex": self._visual_state.accent_hex,
-                    },
+                    {"background_hex": "#000000", "accent_hex": self._visual_state.accent_hex},
                 )
                 await self.broadcast_telemetry_frame()
                 return DeckCommandResult(
@@ -460,12 +739,14 @@ class CommandDeckGateway:
                     info = rec.model_dump(mode="json")
                 else:
                     info = {"source": source.value, "was_speaking": False}
+                self._situational.stimulus_energy = 0.08
+                self._situational.stimulus_source = "silenced"
                 await self.broadcast_telemetry_frame()
                 return DeckCommandResult(
                     command_id=command.command_id,
                     command_type=cmd_type,
                     succeeded=True,
-                    message="Speech output silenced immediately; background tasks preserved.",
+                    message="Speech silenced immediately; background tasks preserved.",
                     data=info,
                 )
 
@@ -484,7 +765,7 @@ class CommandDeckGateway:
                     command_id=command.command_id,
                     command_type=cmd_type,
                     succeeded=True,
-                    message=f"Approval {apv_id} marked '{decision.approval.status.value}'.",
+                    message=f"Security Airlock: approval {apv_id} marked '{decision.approval.status.value}'.",
                     data={
                         "approval": decision.approval.model_dump(mode="json"),
                         "token_issued": decision.single_use_token is not None,
@@ -497,9 +778,12 @@ class CommandDeckGateway:
                     raise ValueError("Utterance text must be non-empty.")
                 if self._voice_pipeline is None:
                     raise RuntimeError("VoicePipelineCoordinator is not wired into CommandDeckGateway.")
+                self._situational.stimulus_energy = 0.85
+                self._situational.stimulus_source = "command_submit"
                 outcome = await self._voice_pipeline.handle_utterance(
                     text, speak_response=bool(payload.get("speak_response", False))
                 )
+                self._situational.proactive_brief = outcome.response_text or "Command executed silently."
                 await self.broadcast_telemetry_frame()
                 return DeckCommandResult(
                     command_id=command.command_id,
@@ -532,6 +816,9 @@ class CommandDeckGateway:
             {
                 "environment": self._visual_state.environment.value,
                 "workspace": self._visual_state.active_workspace.value,
+                "workspace_slug": self._visual_state.active_workspace_slug,
+                "deck_mode": self._visual_state.deck_mode.value,
+                "centerpiece": self._visual_state.centerpiece.value,
             },
         )
 
@@ -603,6 +890,9 @@ def attach_interface_routes(app: Any, gateway: CommandDeckGateway) -> None:
             async def _receiver() -> None:
                 while True:
                     raw = await websocket.receive_json()
+                    if raw.get("type") == "ping":
+                        await websocket.send_json({"type": "pong", "sent_at": raw.get("sent_at")})
+                        continue
                     cmd = DeckClientCommand.model_validate(raw)
                     res = await gateway.handle_command(cmd)
                     await websocket.send_json(

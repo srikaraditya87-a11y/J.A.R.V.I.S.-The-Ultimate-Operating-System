@@ -16,14 +16,28 @@ pub fn toggle_command_deck<R: Runtime>(app: &AppHandle<R>) -> Result<bool, Strin
         let _ = app.emit("jarvis://window-visibility", false);
         Ok(false)
     } else {
-        let _ = window.unminimize();
-        window
-            .show()
-            .map_err(|e| format!("Failed to show Command Deck: {}", e))?;
-        let _ = window.set_focus();
-        let _ = app.emit("jarvis://window-visibility", true);
+        surface_on_wake_or_hover(app, "hotkey_toggle")?;
         Ok(true)
     }
+}
+
+/// Immediately unminimises, reveals, and focuses Command Deck on voice wake or cursor hover-peek.
+pub fn surface_on_wake_or_hover<R: Runtime>(
+    app: &AppHandle<R>,
+    reason: &str,
+) -> Result<(), String> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| "Main Command Deck window not found.".to_string())?;
+
+    let _ = window.unminimize();
+    window
+        .show()
+        .map_err(|e| format!("Failed to reveal Command Deck: {}", e))?;
+    let _ = window.set_focus();
+    let _ = app.emit("jarvis://window-visibility", true);
+    let _ = app.emit("jarvis://auto-surfaced", reason);
+    Ok(())
 }
 
 /// Switches Command Deck into or out of borderless fullscreen ('Daddy's home' arrival macro).

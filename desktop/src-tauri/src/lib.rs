@@ -8,7 +8,7 @@ use tauri::{
     tray::TrayIconBuilder,
     AppHandle, Emitter, State,
 };
-use window_ctrl::{set_borderless_fullscreen, toggle_command_deck};
+use window_ctrl::{set_borderless_fullscreen, surface_on_wake_or_hover, toggle_command_deck};
 
 pub struct CompanionState {
     pub ipc: Option<LocalIpcClient>,
@@ -51,6 +51,19 @@ async fn set_home_arrival_fullscreen(
     Ok(enable)
 }
 
+#[tauri::command]
+async fn surface_command_deck(
+    app: AppHandle,
+    state: State<'_, CompanionState>,
+    reason: String,
+) -> Result<bool, String> {
+    surface_on_wake_or_hover(&app, &reason)?;
+    if let Some(client) = state.ipc.clone() {
+        let _ = client.send_window_toggle(true).await;
+    }
+    Ok(true)
+}
+
 pub fn run() {
     let ipc_client = match LocalIpcClient::from_env() {
         Ok(client) => Some(client),
@@ -71,7 +84,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             trigger_f9_silence,
             toggle_deck_visibility,
-            set_home_arrival_fullscreen
+            set_home_arrival_fullscreen,
+            surface_command_deck
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

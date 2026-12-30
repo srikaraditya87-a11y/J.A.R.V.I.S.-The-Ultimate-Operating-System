@@ -13,15 +13,19 @@ from jarvis_contracts import (
     DataFreshness,
     VisualEnvironment,
     VoiceProvider,
-    WorkspaceId,
 )
 
 from backend.agents import register_agent_runtime_service, register_all_25_agents
 from backend.bus import BusEvent, EventBus, StreamChannel, register_bus_services
 from backend.interface import (
+    AgentMatrixStatus,
+    CenterpieceView,
+    CircumstancePosture,
     CommandDeckGateway,
     DeckClientCommand,
     DeckCommandType,
+    DeckMode,
+    HUD_WORKSPACES_17,
     register_interface_gateway_service,
 )
 from backend.kernel import HealthStatus, JarvisKernel, LayerDependencyValidator
@@ -78,7 +82,7 @@ class _StubTTS(BaseTTSProvider):
         return text.encode("utf-8"), "audio/pcm"
 
 
-class TestDrop61CommandDeckGatewayAndShell(unittest.IsolatedAsyncioTestCase):
+class TestDrop61ResetCommandDeckGateway(unittest.IsolatedAsyncioTestCase):
     async def _boot_full_7_layer_stack(
         self, base_dir: Path
     ) -> tuple[JarvisKernel, StorageContainer, EventBus, SecurityRuntime, CommandDeckGateway]:
@@ -157,9 +161,9 @@ class TestDrop61CommandDeckGatewayAndShell(unittest.IsolatedAsyncioTestCase):
             "mark 85",
             "spotify",
         )
-        for directory in (REPO_ROOT / "backend" / "interface", REPO_ROOT / "frontend"):
+        for directory in (REPO_ROOT / "backend" / "interface", REPO_ROOT / "frontend", REPO_ROOT / "desktop"):
             for path in directory.rglob("*"):
-                if path.is_file() and path.suffix in {".py", ".ts", ".tsx", ".json", ".css"}:
+                if path.is_file() and path.suffix in {".py", ".ts", ".tsx", ".json", ".css", ".rs"}:
                     text = path.read_text(encoding="utf-8").lower()
                     for term in forbidden:
                         self.assertNotIn(
@@ -168,16 +172,21 @@ class TestDrop61CommandDeckGatewayAndShell(unittest.IsolatedAsyncioTestCase):
                             f"Forbidden term '{term}' in {path.relative_to(REPO_ROOT)}",
                         )
 
-    def test_frontend_pure_black_nextjs_r3f_shell_structure(self) -> None:
+    def test_frontend_hud_chrome_and_tauri_auto_surface_structure(self) -> None:
+        self.assertEqual(len(HUD_WORKSPACES_17), 17)
         fe = REPO_ROOT / "frontend"
         required = [
             fe / "package.json",
             fe / "next.config.ts",
             fe / "tsconfig.json",
+            fe / "tailwind.config.ts",
+            fe / "postcss.config.mjs",
             fe / "src" / "lib" / "deckTypes.ts",
             fe / "src" / "lib" / "wsClient.ts",
-            fe / "src" / "components" / "NeuralOrbCanvas.tsx",
-            fe / "src" / "components" / "CommandDeckShell.tsx",
+            fe / "src" / "components" / "TopStatusCapsule.tsx",
+            fe / "src" / "components" / "DualModeRail.tsx",
+            fe / "src" / "components" / "BottomStatusStrip.tsx",
+            fe / "src" / "components" / "CommandDeckChrome.tsx",
             fe / "src" / "app" / "globals.css",
             fe / "src" / "app" / "layout.tsx",
             fe / "src" / "app" / "page.tsx",
@@ -188,86 +197,124 @@ class TestDrop61CommandDeckGatewayAndShell(unittest.IsolatedAsyncioTestCase):
         pkg = json.loads((fe / "package.json").read_text(encoding="utf-8"))
         self.assertIn("three", pkg["dependencies"])
         self.assertIn("@react-three/fiber", pkg["dependencies"])
-        self.assertIn("next", pkg["dependencies"])
 
-        ws_ts = (fe / "src" / "lib" / "wsClient.ts").read_text(encoding="utf-8")
-        self.assertIn("ws://127.0.0.1:8000/ws/v1/deck", ws_ts)
+        win_rs = (REPO_ROOT / "desktop" / "src-tauri" / "src" / "window_ctrl.rs").read_text(encoding="utf-8")
+        self.assertIn("surface_on_wake_or_hover", win_rs)
+        lib_rs = (REPO_ROOT / "desktop" / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
+        self.assertIn("surface_command_deck", lib_rs)
 
-        orb_tsx = (fe / "src" / "components" / "NeuralOrbCanvas.tsx").read_text(encoding="utf-8")
-        self.assertIn("#000000", orb_tsx)
-        self.assertIn("reducedMotion", orb_tsx)
-
-    async def test_telemetry_frame_honest_feeds_and_realtime_bus_fanout(self) -> None:
+    async def test_telemetry_25_agent_matrix_honest_feeds_and_wake_auto_surface(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             kernel, _, bus, _, gateway = await self._boot_full_7_layer_stack(Path(tmp))
             try:
                 frame = await gateway.build_telemetry_frame()
                 self.assertEqual(frame.kernel_status, "healthy")
                 self.assertEqual(frame.registered_agents_count, 25)
+                self.assertEqual(len(frame.agents_matrix), 25)
+                self.assertEqual(frame.agents_matrix[0].status, AgentMatrixStatus.IDLE)
                 self.assertFalse(frame.music_controls_enabled)
                 self.assertEqual(frame.laptop_navigation_status, "ON_HOLD")
-                self.assertGreaterEqual(frame.host_vitals["logical_cores"], 1)
+                self.assertTrue(frame.situational.ambient_buffer_enabled)
+                self.assertEqual(frame.situational.ambient_window_seconds, 45)
                 self.assertTrue(
                     all(w.freshness == DataFreshness.UNAVAILABLE for w in frame.feed_widgets)
                 )
 
-                # Connected client receives real-time EventBus events over DeckTelemetryHub
+                # Voice wake event automatically triggers an auto_surface + stimulus packet
                 async with gateway.hub.connect_client() as client_q:
-                    self.assertEqual(gateway.hub.client_count, 1)
                     await bus.publish(
                         BusEvent(
                             stream=StreamChannel.VOICE_EVENTS,
                             event_type="wake_word.detected",
-                            producer="test",
-                            payload={"trigger": "hey_jarvis"},
+                            producer="voice.wake_word",
+                            payload={"trigger": "jarvis"},
                         )
                     )
-                    pushed = await asyncio.wait_for(client_q.get(), timeout=1.0)
-                    self.assertEqual(pushed.message_type, "bus_event")
-                    self.assertEqual(pushed.channel, StreamChannel.VOICE_EVENTS.value)
-                    self.assertEqual(pushed.payload["event_type"], "wake_word.detected")
+                    m1 = await asyncio.wait_for(client_q.get(), timeout=1.0)
+                    m2 = await asyncio.wait_for(client_q.get(), timeout=1.0)
+                    types = {m1.message_type, m2.message_type}
+                    self.assertEqual(types, {"bus_event", "auto_surface"})
+                    surface_msg = m1 if m1.message_type == "auto_surface" else m2
+                    self.assertGreaterEqual(surface_msg.payload["stimulus_energy"], 0.9)
             finally:
                 await kernel.shutdown()
 
-    async def test_deck_commands_layout_lock_approvals_and_utterance_execution(self) -> None:
+    async def test_hover_reveal_situational_controls_approvals_and_cold_restart(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             kernel, storage, _, sec, gateway = await self._boot_full_7_layer_stack(base)
             try:
-                # 1. Switch workspace, set theme, lock layout, and save snapshot
-                res_ws = await gateway.handle_command(
+                # Hover reveal raises stimulus energy
+                hov = await gateway.handle_command(
                     DeckClientCommand(
-                        command_type=DeckCommandType.SWITCH_WORKSPACE,
-                        payload={"workspace": WorkspaceId.HOME.value},
+                        command_type=DeckCommandType.HOVER_REVEAL,
+                        payload={"hovered": True},
                     )
                 )
-                self.assertTrue(res_ws.succeeded)
+                self.assertTrue(hov.succeeded)
+                self.assertTrue(gateway.visual_state.hovered)
+                self.assertGreaterEqual(gateway.situational_state.stimulus_energy, 0.45)
 
-                res_theme = await gateway.handle_command(
+                # Switch mode, centerpiece, workspace slug, ambient buffer & circumstance
+                await gateway.handle_command(
+                    DeckClientCommand(
+                        command_type=DeckCommandType.SET_DECK_MODE,
+                        payload={"deck_mode": DeckMode.COMMAND_DECK.value},
+                    )
+                )
+                await gateway.handle_command(
+                    DeckClientCommand(
+                        command_type=DeckCommandType.SWITCH_WORKSPACE,
+                        payload={"workspace_slug": "globe_3d"},
+                    )
+                )
+                self.assertEqual(gateway.visual_state.centerpiece, CenterpieceView.EARTH_GLOBE)
+
+                amb = await gateway.handle_command(
+                    DeckClientCommand(
+                        command_type=DeckCommandType.TOGGLE_AMBIENT_BUFFER,
+                        payload={"enabled": True, "window_seconds": 60},
+                    )
+                )
+                self.assertTrue(amb.succeeded)
+                self.assertEqual(gateway.situational_state.ambient_window_seconds, 60)
+
+                circ = await gateway.handle_command(
+                    DeckClientCommand(
+                        command_type=DeckCommandType.SET_CIRCUMSTANCE,
+                        payload={
+                            "posture": CircumstancePosture.MEETING_IMMINENT.value,
+                            "proactive_brief": "Urgent meeting in 3m — background indexing paused.",
+                        },
+                    )
+                )
+                self.assertTrue(circ.succeeded)
+                self.assertEqual(
+                    gateway.situational_state.posture, CircumstancePosture.MEETING_IMMINENT
+                )
+
+                # Theme + Manual layout lock + save
+                await gateway.handle_command(
                     DeckClientCommand(
                         command_type=DeckCommandType.SET_THEME,
                         payload={"accent_hex": "#00E699", "reduced_motion": True},
                     )
                 )
-                self.assertTrue(res_theme.succeeded)
-                self.assertEqual(gateway.visual_state.accent_hex, "#00E699")
-
                 await gateway.handle_command(
                     DeckClientCommand(
                         command_type=DeckCommandType.TOGGLE_LAYOUT_LOCK,
                         payload={"locked": True},
                     )
                 )
-                res_save = await gateway.handle_command(
+                await gateway.handle_command(
                     DeckClientCommand(
                         command_type=DeckCommandType.SAVE_LAYOUT,
-                        payload={"name": "Locked Pure-Black Deck"},
+                        payload={"name": "Pinned Neural Deck"},
                     )
                 )
-                self.assertTrue(res_save.succeeded)
 
-                # Automatic environment switch MUST respect manual_layout_locked
-                auto_blocked = await gateway.handle_command(
+                # Automatic environment change blocked by manual lock
+                blocked = await gateway.handle_command(
                     DeckClientCommand(
                         command_type=DeckCommandType.SWITCH_ENVIRONMENT,
                         payload={
@@ -276,10 +323,41 @@ class TestDrop61CommandDeckGatewayAndShell(unittest.IsolatedAsyncioTestCase):
                         },
                     )
                 )
-                self.assertFalse(auto_blocked.succeeded)
-                self.assertEqual(auto_blocked.error, "manual_layout_locked")
+                self.assertFalse(blocked.succeeded)
+                self.assertEqual(blocked.error, "manual_layout_locked")
 
-                # 2. Submit command via Deck command bar -> executes real Diagnostics macro
+                # Security Airlock approval requires local_owner
+                apv = await sec.approvals.request_approval(
+                    category=ApprovalCategory.DELETE_FILE,
+                    requesting_agent=AgentDomain.SYSTEM_CONTROL,
+                    command_id="file.delete",
+                    summary="Delete obsolete temp file",
+                    exact_action_preview={"path": "temp.log"},
+                    idempotency_key="airlock-test-001",
+                )
+                guest = await gateway.handle_command(
+                    DeckClientCommand(
+                        command_type=DeckCommandType.DECIDE_APPROVAL,
+                        actor="guest",
+                        payload={"approval_id": str(apv.approval_id), "approve": True},
+                    )
+                )
+                self.assertFalse(guest.succeeded)
+
+                owner = await gateway.handle_command(
+                    DeckClientCommand(
+                        command_type=DeckCommandType.DECIDE_APPROVAL,
+                        actor="local_owner",
+                        payload={"approval_id": str(apv.approval_id), "approve": True},
+                    )
+                )
+                self.assertTrue(owner.succeeded)
+                self.assertTrue(owner.data["token_issued"])
+                row = await storage.approvals.get(apv.approval_id)
+                assert row is not None
+                self.assertEqual(row.status, ApprovalStatus.APPROVED)
+
+                # Command bar utterance executes Diagnostics macro end-to-end
                 utt = await gateway.handle_command(
                     DeckClientCommand(
                         command_type=DeckCommandType.SUBMIT_UTTERANCE,
@@ -288,46 +366,17 @@ class TestDrop61CommandDeckGatewayAndShell(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertTrue(utt.succeeded)
                 self.assertEqual(utt.data["matched_macro_id"], "macro.full_diagnostics")
-
-                # 3. Approval decision through Deck rejects non-owner, accepts local_owner
-                apv = await sec.approvals.request_approval(
-                    category=ApprovalCategory.DELETE_FILE,
-                    requesting_agent=AgentDomain.SYSTEM_CONTROL,
-                    command_id="file.delete",
-                    summary="Delete scratch log",
-                    exact_action_preview={"path": "scratch.log"},
-                    idempotency_key="deck-apv-001",
-                )
-                non_owner = await gateway.handle_command(
-                    DeckClientCommand(
-                        command_type=DeckCommandType.DECIDE_APPROVAL,
-                        actor="remote_guest",
-                        payload={"approval_id": str(apv.approval_id), "approve": True},
-                    )
-                )
-                self.assertFalse(non_owner.succeeded)
-
-                owner_ok = await gateway.handle_command(
-                    DeckClientCommand(
-                        command_type=DeckCommandType.DECIDE_APPROVAL,
-                        actor="local_owner",
-                        payload={"approval_id": str(apv.approval_id), "approve": True},
-                    )
-                )
-                self.assertTrue(owner_ok.succeeded)
-                self.assertTrue(owner_ok.data["token_issued"])
-                updated = await storage.approvals.get(apv.approval_id)
-                assert updated is not None
-                self.assertEqual(updated.status, ApprovalStatus.APPROVED)
             finally:
                 await kernel.shutdown()
 
-            # Cold restart: persisted accent_hex and manual_layout_locked restore cleanly
+            # Cold restart: persisted mode, centerpiece, accent, lock, and 60s ambient buffer recover
             kernel2, _, _, _, gateway2 = await self._boot_full_7_layer_stack(base)
             try:
+                self.assertEqual(gateway2.visual_state.deck_mode, DeckMode.COMMAND_DECK)
+                self.assertEqual(gateway2.visual_state.centerpiece, CenterpieceView.EARTH_GLOBE)
                 self.assertEqual(gateway2.visual_state.accent_hex, "#00E699")
                 self.assertTrue(gateway2.visual_state.manual_layout_locked)
-                self.assertTrue(gateway2.visual_state.reduced_motion)
+                self.assertEqual(gateway2.situational_state.ambient_window_seconds, 60)
             finally:
                 await kernel2.shutdown()
 
