@@ -2,14 +2,15 @@
 
 | Feature ID | Name | Owner | Dependencies | Status | Evidence / Tests | Limitations |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `F-000` | Monorepo & Local Docker Stack | Infra | Docker/WSL2 | Configured (Phase 0) | `infra/docker-compose.yml` | Requires local Docker Desktop |
-| `F-001` | Layer 0 Contracts (Python + TS) | Contracts | Pydantic v2, TS | **Operational** (v5.4) | 54 symbols; `test_drop02_contracts.py` | `tsc` pending network/local TypeScript |
-| `F-002` | Precision 6-Continent Clocks & Universal Live Configs | Integrations | NTP, Open-Meteo, APIs | **Configured** (Drop 0.3) | `test_drop03_configs.py` | Optional keys needed for NSE/Football/Cricket |
-| `F-003` | Priority-1 Voice Macro Pack (30 Macros) | Commands | Agents 01–24 | **Defined** (Drop 0.3) | `test_drop03_configs.py` | Handlers wired in Phases 3–11 |
-| `F-004` | 7-Layer Kernel & rB-1.00–1.99 Reboot Suite | Kernel | Storage, Redis | Planned (Phase 1) | Pending | — |
-| `F-005` | 25 Principal Agents + Task Machine | Agents | Orchestrator | Planned (Phase 3) | Pending | — |
-| `F-006` | Multi-Wake-Word Voice + Global F9 | Voice/Desktop | openWakeWord, Tauri | Planned (Phase 4–5) | Pending | — |
-| `F-007` | Original Geometric 3D Command Deck & 17 Workspaces | Interface | Next.js, R3F | Planned (Phase 6–7) | Pending | Screen 3D (original geometry only) |
-| `F-008` | 5,550-Command Ecosystem | Commands | Agents, Security | Planned (Phase 11) | Pending | — |
-| `F-009` | Music Controls | Media | — | **Disabled** (v5.2) | N/A | Removed per user preference |
-| `F-010` | Laptop Navigation Mode (`"Use my laptop"`) | Computer | Win32 Companion | **ON HOLD** (v5.2) | Contract verified | Implementation held until requested |
+| `F-000` | Monorepo & Local Docker Stack | Infra | Docker/WSL2 | **Operational** (Phase 0) | `infra/docker-compose.yml`, `setup_windows.ps1` | Requires local Docker Desktop |
+| `F-001` | Layer 0 Contracts (Python + TS) | Contracts | Pydantic v2, TS | **Operational** (v5.4) | 54 symbols; `test_drop02_contracts.py` | `tsc` runs on dev machine with Node |
+| `F-002` | Precision 6-Continent Clocks & Universal Live Configs | Integrations | NTP, Open-Meteo, APIs | **Configured** (Phase 0) | `test_drop03_configs.py` | Optional keys needed for NSE/Football/Cricket |
+| `F-003` | Priority-1 Voice Macro Pack (30 Macros) | Commands | Agents 01–24 | **Defined** (Phase 0) | `test_drop03_configs.py` | Handlers wired in Phases 3–11 |
+| `F-004` | 7-Layer Kernel, 30-Table Storage, AES-256-GCM Vault, Security/Bus & `rB-1.00–1.99` Reboot Suite | Kernel / Storage / Security | Postgres/SQLite, Redis, Vault | **Operational** (Phase 1) | `test_drop11`–`13` + `test_rb_100_199_cold_reboot.py` | Postgres/Redis container tests run via Docker/CI |
+| `F-005` | Intelligence Core, Model Router, Personality & Tone Pulse | Orchestrator | Layers 0–2 | Planned (Phase 2) | Pending | — |
+| `F-006` | 25 Principal Agents + Task Machine | Agents | Orchestrator | Planned (Phase 3) | Pending | — |
+| `F-007` | Multi-Wake-Word Voice + Global F9 | Voice/Desktop | openWakeWord, Tauri | Planned (Phase 4–5) | Pending | — |
+| `F-008` | Original Geometric 3D Command Deck & 17 Workspaces | Interface | Next.js, R3F | Planned (Phase 6–7) | Pending | Screen 3D (original geometry only) |
+| `F-009` | 5,550-Command Ecosystem | Commands | Agents, Security | Planned (Phase 11) | Pending | — |
+| `F-010` | Music Controls | Media | — | **Disabled** (v5.2) | N/A | Removed per user preference |
+| `F-011` | Laptop Navigation Mode (`"Use my laptop"`) | Computer | Win32 Companion | **ON HOLD** (v5.2) | Contract verified | Implementation held until requested |

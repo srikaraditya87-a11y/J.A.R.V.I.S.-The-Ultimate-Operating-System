@@ -6,28 +6,34 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from .enums import AgentDomain, ApprovalCategory, ModelRoutingProfile, TaskState
+from .enums import AgentDomain, ModelRoutingProfile, TaskState
 
 
 class SubagentDescriptor(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
     subagent_id: str
-    parent_agent: AgentDomain
     name: str
-    description: str = ""
-    required_approvals: list[ApprovalCategory] = Field(default_factory=list)
+    parent_domain: AgentDomain
+    role: str = ""
+    allowed_tools: tuple[str, ...] = ()
     enabled: bool = True
 
 
 class AgentDescriptor(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
     agent_id: AgentDomain
-    number: int = Field(..., ge=1, le=25)
-    name: str
-    description: str = ""
-    default_model_profile: ModelRoutingProfile = ModelRoutingProfile.BALANCED
-    subagents: list[SubagentDescriptor] = Field(default_factory=list)
-    can_run_offline: bool = True
+    display_name: str
+    role: str = ""
+    default_routing: ModelRoutingProfile = ModelRoutingProfile.BALANCED
+    subagents: tuple[SubagentDescriptor, ...] = ()
+    allowed_tools: tuple[str, ...] = ()
+    memory_scopes: tuple[str, ...] = ()
+    enabled: bool = True
+    is_dynamic: bool = False
 
 
 class TaskRecord(BaseModel):

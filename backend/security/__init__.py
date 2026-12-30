@@ -1,4 +1,4 @@
-"""Layer 2: Centralised Security Runtime (RBAC, 9-Category Approvals, Prompt Guard, Lockdown).
+"""Layer 2: Centralised Security Runtime (RBAC, 9-Category Approvals, Prompt Guard, Lockdown, Reboot Programme).
 
 Dependency rule: May ONLY import stdlib, third-party crypto/auth libs,
 jarvis_contracts (Layer 0), backend.kernel (Layer 0), backend.storage (Layer 1),
@@ -19,6 +19,13 @@ from .approvals import ApprovalDecisionResult, ApprovalGate
 from .injection_guard import PromptInjectionGuard
 from .lockdown import LockdownController
 from .policy import PermissionRule, PolicyDecision, PolicyEngine
+from .reboot import (
+    IdempotentTaskRecovery,
+    RebootCheckResult,
+    RebootProgrammeReport,
+    RebootProgrammeRunner,
+    SeededRebootState,
+)
 
 
 @dataclass
@@ -85,11 +92,16 @@ def register_security_services(
 __all__ = [
     "ApprovalDecisionResult",
     "ApprovalGate",
+    "IdempotentTaskRecovery",
     "LockdownController",
     "PermissionRule",
     "PolicyDecision",
     "PolicyEngine",
     "PromptInjectionGuard",
+    "RebootCheckResult",
+    "RebootProgrammeReport",
+    "RebootProgrammeRunner",
     "SecurityRuntime",
+    "SeededRebootState",
     "register_security_services",
 ]

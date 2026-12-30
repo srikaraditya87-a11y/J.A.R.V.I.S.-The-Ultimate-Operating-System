@@ -1,0 +1,58 @@
+name: JARVIS Phase 0 & 1 CI + Cold-Reboot Suite
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  verify-kernel-and-reboot:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: jarvis
+          POSTGRES_PASSWORD: ci_local_test_password
+          POSTGRES_DB: jarvis_core
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U jarvis -d jarvis_core"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Layer 0 contracts and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e packages/contracts pyyaml cryptography
+
+      - name: Run Phase 0 contract & governance tests
+        run: python -m unittest discover -s tests/phase0 -p "test_drop*.py" -v
+
+      - name: Run Phase 1 kernel, storage, bus & security tests
+        run: python -m unittest discover -s tests/phase1 -p "test_drop1*.py" -v
+
+      - name: Run rB-1.00-1.99 cold-reboot verification suite
+        run: python -m unittest discover -s tests/reboot -p "test_*.py" -v

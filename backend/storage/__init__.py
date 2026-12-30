@@ -12,6 +12,7 @@ from jarvis_contracts import KernelLayer
 
 from backend.kernel import JarvisKernel, ServiceDescriptor
 
+from .agent_repo import AgentRegistrationRecord, AgentRegistryRepository
 from .crypto import CredentialVault, VaultRecordMeta, VaultSecurityError
 from .database import DatabaseManager
 from .migrations import SchemaMigrationManager
@@ -36,6 +37,7 @@ class StorageContainer:
     memories: MemoryRepository
     audit: AuditRepository
     settings: SettingsRepository
+    agents: AgentRegistryRepository
 
 
 def register_storage_services(
@@ -88,10 +90,13 @@ def register_storage_services(
         memories=MemoryRepository(db, vault),
         audit=AuditRepository(db),
         settings=SettingsRepository(db),
+        agents=AgentRegistryRepository(db),
     )
 
 
 __all__ = [
+    "AgentRegistrationRecord",
+    "AgentRegistryRepository",
     "ApprovalRepository",
     "AuditRepository",
     "CORE_TABLES",
