@@ -313,6 +313,10 @@ export function CommandDeckChrome() {
           wsLatencyMs={wsLatencyMs}
           loadHistory={loadHistory}
           accentHex={accentHex}
+          onRefreshFeeds={() => {
+            fireStimulus(0.7, true);
+            void dispatchCommand("poll_live_feeds", { force: true });
+          }}
         />
       )}
 

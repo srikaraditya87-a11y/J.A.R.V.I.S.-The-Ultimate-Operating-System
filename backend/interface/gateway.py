@@ -35,6 +35,7 @@ from backend.security import SecurityRuntime
 from backend.storage import StorageContainer
 from backend.voice import (
     AmbientAudioRingBuffer,
+    ConversationalVoiceBridge,
     VoiceInterruptionController,
     VoicePipelineCoordinator,
     VoiceTTSRouter,
@@ -290,6 +291,7 @@ class CommandDeckGateway:
         circumstance_engine: ProactiveCircumstanceEngine | None = None,
         tts: VoiceTTSRouter | None = None,
         live_feeds: LiveFeedCoordinator | None = None,
+        social_bridge: ConversationalVoiceBridge | None = None,
     ) -> None:
         self._kernel = kernel
         self._storage = storage
@@ -303,6 +305,7 @@ class CommandDeckGateway:
         self._circumstance_engine = circumstance_engine
         self._tts = tts
         self._live_feeds = live_feeds
+        self._social_bridge = social_bridge
 
         self.hub = DeckTelemetryHub(bus)
         self.layouts = DeckLayoutManager(storage.settings)
@@ -532,6 +535,16 @@ class CommandDeckGateway:
                 self._situational.stimulus_energy = latest.stimulus_energy
                 self._situational.stimulus_source = "circumstance_engine"
                 self._situational.updated_at = latest.assessed_at
+
+        if self._social_bridge is not None:
+            active_speakers = self._social_bridge.engine.memory.active_speakers()
+            self._situational.guest_present = any(
+                role.value != "owner" for role in active_speakers.values()
+            )
+            if self._situational.guest_present and self._situational.posture == CircumstancePosture.RELAXED_IDLE:
+                self._situational.posture = CircumstancePosture.COLLABORATING_IN_ROOM
+            if self._situational.social_situation is None and self._situational.guest_present:
+                self._situational.social_situation = "guest_present"
 
         pending_payloads = [p.model_dump(mode="json") for p in pending_approvals[:5]]
         return DeckTelemetryFrame(
@@ -1260,6 +1273,8 @@ def attach_interface_routes(app: Any, gateway: CommandDeckGateway) -> None:
             return
 
         await websocket.accept()
+        if gateway._live_feeds is not None:
+            gateway._live_feeds.wake_scheduler()
         initial = await gateway.build_telemetry_frame()
         await websocket.send_json(
             DeckWSMessage(
@@ -1325,6 +1340,7 @@ def register_interface_gateway_service(
     circumstance_engine: ProactiveCircumstanceEngine | None = None,
     tts: VoiceTTSRouter | None = None,
     live_feeds: LiveFeedCoordinator | None = None,
+    social_bridge: ConversationalVoiceBridge | None = None,
 ) -> CommandDeckGateway:
     """Wires CommandDeckGateway into JarvisKernel at Layer 6 (INTERFACE)."""
     gateway = CommandDeckGateway(
@@ -1340,6 +1356,7 @@ def register_interface_gateway_service(
         circumstance_engine=circumstance_engine,
         tts=tts,
         live_feeds=live_feeds,
+        social_bridge=social_bridge,
     )
     deps = ["storage_database", "event_bus", "security_runtime"]
     if agents is not None:

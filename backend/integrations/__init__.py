@@ -17,7 +17,12 @@ from .base import (
     UrllibHTTPTransport,
     validate_public_https_url,
 )
-from .hub import LiveConnectorsConfig, LiveFeedCoordinator, register_live_feed_service
+from .hub import (
+    LiveConnectorsConfig,
+    LiveFeedCoordinator,
+    compute_next_interval_seconds,
+    register_live_feed_service,
+)
 from .markets import UniversalMarketsConnector
 from .news import DEFAULT_RSS_FEEDS, VerifiedRSSNewsConnector
 from .sports import UniversalSportsConnector
@@ -38,6 +43,7 @@ __all__ = [
     "UniversalSportsConnector",
     "UrllibHTTPTransport",
     "VerifiedRSSNewsConnector",
+    "compute_next_interval_seconds",
     "register_live_feed_service",
     "validate_public_https_url",
 ]

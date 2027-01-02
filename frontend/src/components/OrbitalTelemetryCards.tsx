@@ -8,6 +8,7 @@ interface OrbitalTelemetryCardsProps {
   wsLatencyMs: number | null;
   loadHistory: number[];
   accentHex: string;
+  onRefreshFeeds?: () => void;
 }
 
 function MiniSparkline({
@@ -74,6 +75,7 @@ export function OrbitalTelemetryCards({
   wsLatencyMs,
   loadHistory,
   accentHex,
+  onRefreshFeeds,
 }: OrbitalTelemetryCardsProps) {
   const weather = findWidget(telemetry, "weather_hyderabad");
   const markets = findWidget(telemetry, "markets_universal");
@@ -137,6 +139,15 @@ export function OrbitalTelemetryCards({
             )}
             <MiniSparkline values={liveMarketSeries} color={accentHex} width={86} height={24} />
           </div>
+          {onRefreshFeeds && (
+            <button
+              type="button"
+              onClick={onRefreshFeeds}
+              className="mt-2 w-full rounded border border-cyan-400/30 bg-black/60 py-1 text-[9px] uppercase tracking-widest text-cyan-300 transition hover:border-cyan-400/70 hover:bg-cyan-950/30"
+            >
+              Refresh Feeds
+            </button>
+          )}
         </section>
 
         {/* Bottom-Left: Real Live Host System Load + Rolling Sparkline */}

@@ -14,14 +14,15 @@ LAYER 1: STORAGE & CRYPTO (Postgres 28 Tables, Qdrant 1536d, SQLite, AES-256-GCM
 LAYER 0: CONTRACTS        (Pure Pydantic + TypeScript Schemas, Enums, Feature Flags)
 ```
 
-## Current Status: Phase 0 Complete (Drops 0.1–0.3)
+## Current Status: Phases 0–8.2 Complete
 
-- **Layer 0 Python Contracts:** `backend/contracts/`
+- **Layer 0 Python Contracts (canonical):** `packages/contracts/` (`jarvis_contracts`; legacy `backend/contracts/` retained as read-only shim)
 - **Layer 0 TypeScript Mirror:** `packages/contracts-ts/`
-- **MCU Macros (IM1→AoU):** `backend/commands/mcu_macros.yaml`
+- **Priority-1 Voice Macros (30):** `backend/commands/voice_macros.yaml`
+- **Oration Style Profile (hot-swappable):** `config/oration_profile.yaml`
 - **Infrastructure:** `infra/docker-compose.yml`, `infra/setup_windows.ps1`, `.env.example`
-- **Docs Suite:** `docs/` (`ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, `SECURITY_MODEL.md`, `FEATURE_LEDGER.md`, `DATABASE_SCHEMA.md`)
-- **Automated Verification:** `tests/phase0/`
+- **Docs Suite:** `docs/` (`ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, `SECURITY_MODEL.md`, `FEATURE_LEDGER.md`, `DATABASE_SCHEMA.md`, `AGENT_REGISTRY.md`, `RECOVERY.md`)
+- **Automated Verification:** `tests/phase0/`–`tests/phase8/`, `tests/reboot/`
 
 ## Running Phase 0 Verification
 

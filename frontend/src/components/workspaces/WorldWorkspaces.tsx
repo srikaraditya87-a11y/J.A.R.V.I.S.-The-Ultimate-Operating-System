@@ -10,26 +10,35 @@ interface WorldProps {
   onAction: WorkspaceActionHandler;
 }
 
-export function NewsWorkspace({ snapshot, accentHex }: WorldProps) {
+export function NewsWorkspace({ snapshot, accentHex, onAction }: WorldProps) {
   const freshness = String(snapshot.data.freshness ?? "unavailable");
   const sources = (snapshot.data.configured_sources as string[]) ?? [];
 
   return (
     <div className="flex h-full flex-col gap-3">
-      <div className="flex items-center justify-between rounded-xl border border-white/10 bg-black/60 p-3 text-xs">
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/60 p-3 text-xs">
         <div>
           <p className="font-semibold text-white">Verified Global &amp; India Feed</p>
           <p className="mt-0.5 text-[11px] text-slate-400">{snapshot.summary}</p>
         </div>
-        <span
-          className="rounded border px-2 py-0.5 text-[10px] uppercase tracking-wider"
-          style={{
-            borderColor: freshness === "live" ? "#34D399" : "rgba(255,255,255,0.2)",
-            color: freshness === "live" ? "#34D399" : "#94A3B8",
-          }}
-        >
-          {freshness}
-        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void onAction("refresh_feeds", {})}
+            className="rounded border border-cyan-400/35 px-2.5 py-1 text-[10px] uppercase tracking-wider text-cyan-300 hover:border-cyan-400"
+          >
+            Refresh Feeds
+          </button>
+          <span
+            className="rounded border px-2 py-0.5 text-[10px] uppercase tracking-wider"
+            style={{
+              borderColor: freshness === "live" ? "#34D399" : "rgba(255,255,255,0.2)",
+              color: freshness === "live" ? "#34D399" : "#94A3B8",
+            }}
+          >
+            {freshness}
+          </span>
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-2 text-[11px]">
@@ -89,13 +98,22 @@ export function MarketsWorkspace({ snapshot, accentHex, onAction }: WorldProps) 
     <div className="grid h-full grid-cols-1 gap-3 overflow-y-auto md:grid-cols-2">
       <div className="flex flex-col gap-3">
         <div className="rounded-xl border border-white/10 bg-black/60 p-3.5 text-xs">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="font-semibold uppercase tracking-wider text-slate-200">
               Market Watchlist
             </span>
-            <span className="rounded border border-white/15 px-1.5 py-0.5 text-[9px] uppercase text-slate-400">
-              {freshness}
-            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void onAction("refresh_feeds", {})}
+                className="rounded border border-cyan-400/35 px-2 py-0.5 text-[9px] uppercase tracking-wider text-cyan-300 hover:border-cyan-400"
+              >
+                Refresh Feeds
+              </button>
+              <span className="rounded border border-white/15 px-1.5 py-0.5 text-[9px] uppercase text-slate-400">
+                {freshness}
+              </span>
+            </div>
           </div>
           <div className="mt-2.5 space-y-1.5">
             {watchlist.map((item) => (
@@ -255,9 +273,18 @@ export function SportsLiveWorkspace({ snapshot, accentHex, onAction }: WorldProp
             {sp}
           </button>
         ))}
-        <span className="ml-auto rounded border border-white/15 px-2 py-0.5 text-[10px] uppercase text-slate-400">
-          {freshness}
-        </span>
+        <div className="ml-auto flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void onAction("refresh_feeds", {})}
+            className="rounded border border-cyan-400/35 px-2.5 py-0.5 text-[10px] uppercase tracking-wider text-cyan-300 hover:border-cyan-400"
+          >
+            Refresh Feeds
+          </button>
+          <span className="rounded border border-white/15 px-2 py-0.5 text-[10px] uppercase text-slate-400">
+            {freshness}
+          </span>
+        </div>
       </div>
 
       <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-white/10 bg-black/50 p-6 text-center text-xs text-slate-400">

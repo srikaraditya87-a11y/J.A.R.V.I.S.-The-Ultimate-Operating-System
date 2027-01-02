@@ -33,6 +33,7 @@ from backend.integrations import (
 )
 from backend.kernel import JarvisKernel
 from backend.orchestrator import (
+    MultiSpeakerSocialEngine,
     PersonalityServices,
     ProactiveCircumstanceEngine,
     register_circumstance_service,
@@ -49,6 +50,7 @@ from backend.storage import (
 from backend.voice import (
     AmbientAudioRingBuffer,
     BaseSTTProvider,
+    ConversationalVoiceBridge,
     MultiWakeWordDetector,
     VoicePipelineCoordinator,
     VoiceRuntimeConfig,
@@ -153,6 +155,7 @@ class JarvisApplication:
     wake_detector: MultiWakeWordDetector
     ambient_buffer: AmbientAudioRingBuffer
     speech: VoiceSpeechServices
+    social_bridge: ConversationalVoiceBridge
     voice_pipeline: VoicePipelineCoordinator
     ipc_bridge: CompanionIPCBridge
     computer: ComputerRuntimeServices
@@ -192,7 +195,20 @@ class JarvisApplication:
             approval_signing_secret=config.approval_signing_secret,
         )
         personality_services = register_personality_services(kernel, storage, bus)
+        social_engine = MultiSpeakerSocialEngine()
+        social_bridge = ConversationalVoiceBridge(engine=social_engine)
+        oration_path = config.repo_root / "config" / "oration_profile.yaml"
+        if oration_path.is_file():
+            try:
+                import yaml  # type: ignore[import-untyped]
+
+                raw_profile = yaml.safe_load(oration_path.read_text(encoding="utf-8"))
+                if isinstance(raw_profile, dict):
+                    social_bridge.apply_custom_oration_profile(raw_profile)
+            except Exception:
+                pass
         circumstance_engine = register_circumstance_service(kernel, bus)
+        circumstance_engine.set_social_engine(social_engine)
         agents = register_agent_runtime_service(kernel, storage, bus, security)
 
         wake_detector = register_wake_word_service(
@@ -222,6 +238,7 @@ class JarvisApplication:
             personality=personality_services.personality,
             ambient_buffer=ambient_buffer,
             circumstance_engine=circumstance_engine,
+            social_bridge=social_bridge,
         )
         ipc_bridge = register_companion_ipc_service(
             kernel,
@@ -273,7 +290,9 @@ class JarvisApplication:
             circumstance_engine=circumstance_engine,
             tts=speech.tts,
             live_feeds=live_feeds,
+            social_bridge=social_bridge,
         )
+        live_feeds.set_active_clients_provider(lambda: gateway.hub.client_count)
 
         return cls(
             config=config,
@@ -287,6 +306,7 @@ class JarvisApplication:
             wake_detector=wake_detector,
             ambient_buffer=ambient_buffer,
             speech=speech,
+            social_bridge=social_bridge,
             voice_pipeline=voice_pipeline,
             ipc_bridge=ipc_bridge,
             computer=computer,

@@ -38,6 +38,8 @@ export interface SituationalState {
   proactive_brief: string;
   stimulus_energy: number;
   stimulus_source: string;
+  social_situation?: string | null;
+  guest_present?: boolean;
   updated_at: string;
 }
 

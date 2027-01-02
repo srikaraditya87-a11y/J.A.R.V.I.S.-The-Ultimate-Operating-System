@@ -117,6 +117,8 @@ class SituationalState(BaseModel):
     proactive_brief: str = "Systems nominal. Listening for wake word or hover reveal."
     stimulus_energy: float = Field(default=0.12, ge=0.0, le=1.0)
     stimulus_source: str = "idle"
+    social_situation: str | None = None
+    guest_present: bool = False
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
