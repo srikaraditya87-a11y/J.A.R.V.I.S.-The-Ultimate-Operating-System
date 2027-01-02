@@ -29,6 +29,11 @@ from .ambient_buffer import (
     AmbientContextResult,
     register_ambient_buffer_service,
 )
+from .conversational_bridge import (
+    ConversationalTurnResult,
+    ConversationalVoiceBridge,
+    LightweightSpeakerIdentifier,
+)
 from .interrupt import AudioSinkCallback, InterruptionRecord, VoiceInterruptionController
 from .models import (
     AudioDeviceInfo,
@@ -210,6 +215,7 @@ def register_voice_pipeline_service(
     macro_matcher: VoiceMacroMatcher | None = None,
     ambient_buffer: AmbientAudioRingBuffer | None = None,
     circumstance_engine: ProactiveCircumstanceEngine | None = None,
+    social_bridge: ConversationalVoiceBridge | None = None,
 ) -> VoicePipelineCoordinator:
     """Wires end-to-end VoicePipelineCoordinator into JarvisKernel at Layer 5 (INTEGRATIONS)."""
     coordinator = VoicePipelineCoordinator(
@@ -224,6 +230,7 @@ def register_voice_pipeline_service(
         macro_matcher=macro_matcher,
         ambient_buffer=ambient_buffer,
         circumstance_engine=circumstance_engine,
+        social_bridge=social_bridge,
     )
     kernel.register_service(
         ServiceDescriptor(
@@ -256,12 +263,15 @@ __all__ = [
     "AudioSinkCallback",
     "BaseSTTProvider",
     "BaseTTSProvider",
+    "ConversationalTurnResult",
+    "ConversationalVoiceBridge",
     "ElevenLabsTTSProvider",
     "EnergyVAD",
     "FasterWhisperSTTProvider",
     "FishAudioTTSProvider",
     "HybridKeywordWakeScorer",
     "InterruptionRecord",
+    "LightweightSpeakerIdentifier",
     "MultiWakeWordDetector",
     "OpenWakeWordAdapter",
     "PiperLocalTTSProvider",

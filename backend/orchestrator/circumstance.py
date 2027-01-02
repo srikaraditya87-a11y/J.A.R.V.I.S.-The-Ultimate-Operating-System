@@ -13,6 +13,8 @@ from jarvis_contracts import AgentDomain, ApprovalCategory, KernelLayer
 from backend.bus import BusEvent, EventBus, StreamChannel
 from backend.kernel import JarvisKernel, ServiceDescriptor
 
+from .social_awareness import MultiSpeakerSocialEngine, SpeakerRole
+
 
 class SituationalPosture(StrEnum):
     RELAXED_IDLE = "relaxed_idle"
@@ -122,10 +124,22 @@ _DEEP_WORK_APPS = ("code", "vscode", "cursor", "pycharm", "terminal", "wt.exe", 
 class ProactiveCircumstanceEngine:
     """Layer 3 Situational Classifier & Proactive Interjection Governor (Urgency x Relevance x Interruptibility)."""
 
-    def __init__(self, bus: EventBus | None = None) -> None:
+    def __init__(
+        self,
+        bus: EventBus | None = None,
+        social_engine: MultiSpeakerSocialEngine | None = None,
+    ) -> None:
         self._bus = bus
+        self._social_engine = social_engine
         self._latest: CircumstanceAssessment | None = None
         self._started = False
+
+    def set_social_engine(self, social_engine: MultiSpeakerSocialEngine | None) -> None:
+        self._social_engine = social_engine
+
+    @property
+    def social_engine(self) -> MultiSpeakerSocialEngine | None:
+        return self._social_engine
 
     @property
     def latest_assessment(self) -> CircumstanceAssessment | None:
@@ -174,6 +188,10 @@ class ProactiveCircumstanceEngine:
         """Classifies live surroundings, pre-stages safe actions, and scores proactive interjection."""
         combined_text = f"{snapshot.ambient_transcript} {snapshot.user_utterance}".strip()
         app_lower = f"{snapshot.desktop.foreground_app} {snapshot.desktop.window_title}".lower()
+        guest_present = False
+        if self._social_engine is not None:
+            active_speakers = self._social_engine.memory.active_speakers()
+            guest_present = any(role != SpeakerRole.OWNER for role in active_speakers.values())
 
         in_live_call = snapshot.desktop.active_call_detected or any(
             app in app_lower for app in _CALL_APPS
@@ -219,7 +237,7 @@ class ProactiveCircumstanceEngine:
             style = "silent_hud_only"
             stimulus_energy = 0.26
             auto_quiet = True
-        elif extracted_items or (len(snapshot.ambient_transcript.split()) >= 5):
+        elif extracted_items or guest_present or (len(snapshot.ambient_transcript.split()) >= 5):
             posture = SituationalPosture.COLLABORATING_IN_ROOM
             confidence = 0.80
             style = "proactive_concise"

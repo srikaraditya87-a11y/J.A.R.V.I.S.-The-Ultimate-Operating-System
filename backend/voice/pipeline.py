@@ -35,6 +35,7 @@ from backend.orchestrator import (
 from backend.security import SecurityRuntime
 
 from .ambient_buffer import AmbientAudioRingBuffer
+from .conversational_bridge import ConversationalVoiceBridge
 from .interrupt import AudioSinkCallback, VoiceInterruptionController
 from .models import AudioFrame, WakeWordDetection
 from .stt import StreamingSTTService, TranscriptChunk
@@ -131,6 +132,7 @@ class VoicePipelineCoordinator:
         macro_matcher: VoiceMacroMatcher | None = None,
         ambient_buffer: AmbientAudioRingBuffer | None = None,
         circumstance_engine: ProactiveCircumstanceEngine | None = None,
+        social_bridge: ConversationalVoiceBridge | None = None,
     ) -> None:
         self._wake = wake_detector
         self._stt = stt
@@ -143,6 +145,9 @@ class VoicePipelineCoordinator:
         self._macros = macro_matcher or VoiceMacroMatcher.from_yaml()
         self._ambient_buffer = ambient_buffer
         self._circumstance = circumstance_engine
+        self._social_bridge = social_bridge
+        if self._circumstance is not None and self._social_bridge is not None:
+            self._circumstance.set_social_engine(self._social_bridge.engine)
 
         self._desktop_context = DesktopContextSignal()
         self._upcoming_meetings: list[UpcomingMeetingSignal] = []
@@ -179,6 +184,8 @@ class VoicePipelineCoordinator:
         self._stt.reset_buffer()
         if self._ambient_buffer is not None:
             self._ambient_buffer.purge("pipeline_stop")
+        if self._social_bridge is not None:
+            self._social_bridge.on_stand_down()
         self._state = VoicePipelineState.IDLE_LISTENING
         self._started = False
 
@@ -258,6 +265,8 @@ class VoicePipelineCoordinator:
         if self._ambient_buffer is not None and self._security.lockdown.is_active:
             if self._ambient_buffer.frame_count > 0:
                 self._ambient_buffer.purge("emergency_lockdown")
+        if self._social_bridge is not None:
+            self._social_bridge.on_lockdown_changed(self._security.lockdown.is_active)
 
         detection: WakeWordDetection | None = await self._wake.process_frame(frame)
 
@@ -461,6 +470,23 @@ class VoicePipelineCoordinator:
             except Exception:
                 pass
 
+        social_meta: dict[str, Any] = {}
+        if self._social_bridge is not None:
+            social_decision = self._social_bridge.engine.process_turn(
+                speaker_id="owner",
+                speaker_role=self._social_bridge.speakers.identify(None)[1],
+                text=cleaned,
+                addressed_to_assistant=True,
+            )
+            response_text = self._social_bridge.engine.composer.enforce_anti_stall(
+                response_text, social_decision
+            )
+            self._social_bridge.engine.record_assistant_reply(response_text)
+            social_meta = {
+                "social_situation": social_decision.situation.value,
+                "active_topic": social_decision.active_topic,
+            }
+
         speech_res = await self._maybe_speak(
             response_text, speak_response=speak_response, audio_sink=audio_sink
         )
@@ -478,7 +504,7 @@ class VoicePipelineCoordinator:
             total_latency_ms=round((time.perf_counter() - t_start) * 1000.0, 2),
             speech_result=speech_res,
             ambient_context=ambient_context,
-            data=agent_res.data,
+            data={**agent_res.data, **social_meta},
         )
 
     async def _execute_macro(
@@ -498,6 +524,8 @@ class VoicePipelineCoordinator:
             rec = await self._interruption.trigger_stand_down()
             if self._ambient_buffer is not None:
                 self._ambient_buffer.purge("stand_down_macro")
+            if self._social_bridge is not None:
+                self._social_bridge.on_stand_down()
             ack_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
             self._ack_latencies_ms.append(ack_ms)
             self._state = VoicePipelineState.IDLE_LISTENING

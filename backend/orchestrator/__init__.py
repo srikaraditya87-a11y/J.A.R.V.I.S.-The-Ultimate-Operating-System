@@ -67,6 +67,16 @@ from .providers import (
     ProviderError,
 )
 from .router import DynamicModelRouter, ModelRoutingError
+from .social_awareness import (
+    AmbientConversationMemory,
+    AmbientTurn,
+    MultiSpeakerSocialEngine,
+    OrationComposer,
+    OrationStyleProfile,
+    SocialDecision,
+    SocialSituation,
+    SpeakerRole,
+)
 from .tone_pulse import ToneWellbeingAnalyser
 
 
@@ -235,6 +245,8 @@ def register_conversation_services(
 
 
 __all__ = [
+    "AmbientConversationMemory",
+    "AmbientTurn",
     "AttemptRecord",
     "BaseModelProvider",
     "CircumstanceAssessment",
@@ -256,8 +268,11 @@ __all__ = [
     "ModelResponse",
     "ModelRoutingError",
     "ModelSpec",
+    "MultiSpeakerSocialEngine",
     "OllamaProvider",
     "OpenAICompatibleProvider",
+    "OrationComposer",
+    "OrationStyleProfile",
     "PersonalityEngine",
     "PersonalityServices",
     "PhraseDeliveryDecision",
@@ -275,6 +290,9 @@ __all__ = [
     "SanitisedExternalContext",
     "SituationalPosture",
     "SituationalSnapshot",
+    "SocialDecision",
+    "SocialSituation",
+    "SpeakerRole",
     "StagedActionProposal",
     "ToneWellbeingAnalyser",
     "UpcomingMeetingSignal",
